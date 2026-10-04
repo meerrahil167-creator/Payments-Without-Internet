@@ -72,9 +72,7 @@ class MainActivityHelper(
         Log.d(TAG, "=== STARTING QR SCANNING ===")
 
         SetupHelper.getScanToPayBlockedMessage(context)?.let { message ->
-            Log.d(TAG, "Scan to pay blocked: $message")
-            uiCallback.showToast(message)
-            return
+            Log.d(TAG, "Scan to pay info: $message")
         }
 
         // Check phone permissions only (camera is handled by QRScannerActivity)

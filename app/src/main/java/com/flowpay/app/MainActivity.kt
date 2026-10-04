@@ -373,7 +373,7 @@ private fun ScanQrButton(
         animationSpec = tween(durationMillis = 200),
         label = "QR Button Scale"
     )
-    // Scan QR Button
+    // Scan QR Button - always active for scanning UPI and payment QR codes
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -389,18 +389,14 @@ private fun ScanQrButton(
                 )
                 .scale(qrButtonScale)
                 .background(
-                    brush = if (isUssdReady) {
-                        Brush.linearGradient(
-                            colors = listOf(
-                                LocalFlowpayAccentTheme.current.headerGradientStart,
-                                LocalFlowpayAccentTheme.current.headerGradientEnd
-                            ),
-                            start = Offset(0f, 0f),
-                            end = Offset(1f, 1f)
-                        )
-                    } else {
-                        Brush.linearGradient(colors = listOf(FlowpaySurfaceDim, FlowpaySurfaceDim))
-                    },
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            LocalFlowpayAccentTheme.current.headerGradientStart,
+                            LocalFlowpayAccentTheme.current.headerGradientEnd
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(1f, 1f)
+                    ),
                     shape = CircleShape
                 )
                 .border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape)
@@ -419,28 +415,18 @@ private fun ScanQrButton(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = when {
-                    !isUssdReady -> Icons.Default.Lock
-                    isScanning -> Icons.Default.QrCode
-                    else -> Icons.Default.QrCodeScanner
-                },
-                contentDescription = stringResource(
-                    if (isUssdReady) R.string.home_scan_qr else R.string.home_setup_ussd
-                ),
-                tint = if (isUssdReady) Color.White else Color.White.copy(alpha = 0.5f),
+                imageVector = if (isScanning) Icons.Default.QrCode else Icons.Default.QrCodeScanner,
+                contentDescription = stringResource(R.string.home_scan_qr),
+                tint = Color.White,
                 modifier = Modifier.size(32.dp)
             )
         }
 
         Text(
-            text = when {
-                !isUssdReady -> stringResource(R.string.home_setup_ussd)
-                isScanning -> stringResource(R.string.home_scan_opening)
-                else -> stringResource(R.string.home_scan_qr)
-            },
+            text = if (isScanning) stringResource(R.string.home_scan_opening) else stringResource(R.string.home_scan_qr),
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (isUssdReady) Color.White else FlowpayTextLightGray,
+            color = Color.White,
             textAlign = TextAlign.Center,
             style = TextStyle(
                 shadow = Shadow(Color.Black.copy(alpha = 0.6f), Offset(0f, 1f), 3f)
@@ -793,27 +779,55 @@ fun MainScreen(
                                     )
                                 }
 
-                                // Settings Button
-                                Box(
-                                    modifier = Modifier
-                                        .padding(top = 8.dp, end = 8.dp)
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.22f))
-                                        .clickable(
-                                            indication = null,
-                                            interactionSource = remember { MutableInteractionSource() }
-                                        ) {
-                                            context.startActivity(Intent(context, SettingsActivity::class.java))
-                                        },
-                                    contentAlignment = Alignment.Center
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Settings,
-                                        contentDescription = "Settings",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(24.dp)
-                                    )
+                                    // Quick QR Scan Button
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 8.dp, end = 8.dp)
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.22f))
+                                            .clickable(
+                                                indication = null,
+                                                interactionSource = remember { MutableInteractionSource() }
+                                            ) {
+                                                maybeAskNotifications()
+                                                onQRScanClick()
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.QrCodeScanner,
+                                            contentDescription = stringResource(R.string.home_scan_qr),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+
+                                    // Settings Button
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 8.dp, end = 8.dp)
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.22f))
+                                            .clickable(
+                                                indication = null,
+                                                interactionSource = remember { MutableInteractionSource() }
+                                            ) {
+                                                context.startActivity(Intent(context, SettingsActivity::class.java))
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Settings,
+                                            contentDescription = "Settings",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
                                 }
                             }
 
@@ -884,27 +898,15 @@ fun MainScreen(
                         val hasSms = ContextCompat.checkSelfPermission(
                             context, Manifest.permission.RECEIVE_SMS
                         ) == PackageManager.PERMISSION_GRANTED
-                        when {
-                            // *99# not verified yet — the button is in its
-                            // "Set up *99#" state; take the user to the test
-                            // screen rather than opening a scanner whose
-                            // payment rail has not been shown to work.
-                            !isUssdReady -> {
-                                context.startActivity(
-                                    Intent(context, TestConfigurationActivity::class.java)
-                                )
-                            }
-                            !hasSms -> {
-                                pendingSmsAction = {
-                                    isScanning = true
-                                    onQRScanClick()
-                                }
-                                showSmsPermissionDialog = true
-                            }
-                            else -> {
+                        if (!hasSms) {
+                            pendingSmsAction = {
                                 isScanning = true
                                 onQRScanClick()
                             }
+                            showSmsPermissionDialog = true
+                        } else {
+                            isScanning = true
+                            onQRScanClick()
                         }
                     },
                     onPayContactClick = {

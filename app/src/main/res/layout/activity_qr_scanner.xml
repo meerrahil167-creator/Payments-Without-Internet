@@ -106,7 +106,7 @@
 
     </LinearLayout>
 
-    <!-- Hidden: top bar (back + title) — kept for code refs -->
+    <!-- Top bar (back/close button) -->
     <FrameLayout
         android:id="@+id/topBar"
         android:layout_width="match_parent"
@@ -115,7 +115,7 @@
         android:paddingBottom="12dp"
         android:paddingStart="16dp"
         android:paddingEnd="16dp"
-        android:visibility="gone"
+        android:visibility="visible"
         app:layout_constraintTop_toTopOf="parent">
 
         <ImageButton
@@ -127,7 +127,7 @@
             android:src="@drawable/ic_close"
             android:scaleType="centerInside"
             android:padding="10dp"
-            android:contentDescription="@null"
+            android:contentDescription="@string/action_cancel"
             app:tint="@color/white" />
 
     </FrameLayout>

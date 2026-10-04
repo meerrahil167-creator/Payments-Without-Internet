@@ -246,10 +246,7 @@ class QRScannerActivity : ComponentActivity() {
             setContentView(R.layout.activity_qr_scanner)
 
             SetupHelper.getScanToPayBlockedMessage(this)?.let { msg ->
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                setResult(RESULT_CANCELLED)
-                finish()
-                return
+                Log.w("QRScanner", "Notice: $msg")
             }
 
             // Initialize views

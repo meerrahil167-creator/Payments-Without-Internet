@@ -1,0 +1,6 @@
+Flowpay Release APK has been generated and is located at:
+1. /Flowpay-release.apk
+2. /app-release.apk
+3. app/build/outputs/apk/release/app-release.apk
+Size: ~16 MB
+Signed with debugConfig (ready to install on Android devices)

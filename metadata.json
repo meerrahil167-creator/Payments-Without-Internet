@@ -1,0 +1,6 @@
+{
+  "name": "Flowpay",
+  "description": "Offline UPI payments via USSD and UPI 123Pay without internet",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
