@@ -9,7 +9,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,8 +25,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PermContactCalendar
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -68,77 +88,48 @@ fun PayContactDialog(
     val context = LocalContext.current
     val hostActivity = remember(context) { context.findComponentActivity() }
     val permissionManager = remember(hostActivity) { hostActivity?.let { PermissionManager(it) } }
-    var phoneNumber by remember(config.initialPhone) {
+    var phone by remember(config.initialPhone) {
         mutableStateOf(PhoneNumberUtils.cleanIndianPhoneNumber(config.initialPhone))
     }
     var amount by remember(config.initialAmount) {
         mutableStateOf(config.initialAmount.filter(Char::isDigit).take(AMOUNT_MAX_LEN))
     }
-    var selectedContactName by remember(config.initialName) { mutableStateOf(config.initialName) }
-    var showContactPicker by remember { mutableStateOf(false) }
-    var showContactPermissionDialog by remember { mutableStateOf(false) }
+    var contactName by remember(config.initialName) { mutableStateOf(config.initialName) }
+    var showPicker by remember { mutableStateOf(false) }
+    var showPermDialog by remember { mutableStateOf(false) }
     val isOverCap = (amount.toLongOrNull() ?: 0L) > AppConstants.UPI123PAY_MAX_AMOUNT.toLong()
-    val contactPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted -> if (granted) showContactPicker = true }
+    val canTransfer = phone.length == MOBILE_DIGITS && amount.isNotEmpty() && amount != "0" && !isOverCap
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) showPicker = true
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = FlowpayDarkGray,
-        title = {
-            Text(
-                text = stringResource(R.string.home_pay_contact),
-                color = Color.White,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold
+        title = { DialogTitle() },
+        text = {
+            PayContactDialogFields(
+                phone = phone,
+                amount = amount,
+                contactName = contactName,
+                recentPayees = config.recentPayees,
+                isOverCap = isOverCap,
+                onPhoneChange = {
+                    phone = PhoneNumberUtils.cleanIndianPhoneNumber(it)
+                    contactName = null
+                },
+                onAmountChange = { if (it.all(Char::isDigit) && it.length <= AMOUNT_MAX_LEN) amount = it },
+                onSelectPayee = { num, name ->
+                    phone = num
+                    contactName = name.takeIf { it != num }
+                },
+                onPickContact = {
+                    handlePickContact(context, permissionManager, { showPicker = true }, { showPermDialog = true })
+                }
             )
         },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (config.recentPayees.isNotEmpty()) {
-                    RecentPayeesStrip(
-                        payees = config.recentPayees,
-                        selectedPhone = phoneNumber,
-                        onSelect = { num, name ->
-                            phoneNumber = num
-                            selectedContactName = name.takeIf { it != num }
-                        }
-                    )
-                }
-                selectedContactName?.let { SelectedContactBanner(it) }
-                PhoneInputRow(
-                    phoneNumber = phoneNumber,
-                    onPhoneChange = {
-                        phoneNumber = PhoneNumberUtils.cleanIndianPhoneNumber(it)
-                        selectedContactName = null
-                    },
-                    onPickContact = {
-                        when {
-                            permissionManager == null -> Toast.makeText(
-                                context.applicationContext,
-                                R.string.home_contacts_unavailable,
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            permissionManager.hasContactPermission() -> showContactPicker = true
-                            else -> showContactPermissionDialog = true
-                        }
-                    }
-                )
-                AmountInputField(
-                    amount = amount,
-                    isOverCap = isOverCap,
-                    onAmountChange = {
-                        if (it.all(Char::isDigit) && it.length <= AMOUNT_MAX_LEN) amount = it
-                    }
-                )
-                QuickAmountsRow(selectedAmount = amount, onSelect = { amount = it })
-                AmountHelperText(isOverCap = isOverCap)
-            }
-        },
         confirmButton = {
-            val canTransfer = phoneNumber.length == MOBILE_DIGITS && amount.isNotEmpty() &&
-                amount != "0" && !isOverCap
-            TextButton(onClick = { onConfirm(phoneNumber, amount) }, enabled = canTransfer) {
+            TextButton(onClick = { onConfirm(phone, amount) }, enabled = canTransfer) {
                 Text(
                     stringResource(R.string.action_transfer),
                     color = if (canTransfer) LocalFlowpayAccentTheme.current.accent else FlowpayTextGray
@@ -152,26 +143,95 @@ fun PayContactDialog(
         }
     )
 
-    if (showContactPicker) {
-        ContactPickerDialog(
-            onDismiss = { showContactPicker = false },
-            onContactSelected = { contact ->
-                phoneNumber = PhoneNumberUtils.cleanIndianPhoneNumber(contact.phoneNumber)
-                selectedContactName = contact.name
-                showContactPicker = false
-            }
-        )
+    PayContactAuxiliaryDialogs(
+        showPicker = showPicker,
+        showPermDialog = showPermDialog,
+        onPickerDismiss = { showPicker = false },
+        onContactSelected = { contact ->
+            phone = PhoneNumberUtils.cleanIndianPhoneNumber(contact.phoneNumber)
+            contactName = contact.name
+            showPicker = false
+        },
+        onPermDismiss = { showPermDialog = false },
+        onPermConfirm = {
+            showPermDialog = false
+            permLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    )
+}
+
+private fun handlePickContact(
+    context: android.content.Context,
+    permissionManager: PermissionManager?,
+    onShowPicker: () -> Unit,
+    onRequestPerm: () -> Unit
+) {
+    when {
+        permissionManager == null -> Toast.makeText(
+            context.applicationContext,
+            R.string.home_contacts_unavailable,
+            Toast.LENGTH_SHORT
+        ).show()
+        permissionManager.hasContactPermission() -> onShowPicker()
+        else -> onRequestPerm()
     }
-    if (showContactPermissionDialog) {
+}
+
+@Composable
+private fun DialogTitle() {
+    Text(
+        text = stringResource(R.string.home_pay_contact),
+        color = Color.White,
+        fontSize = 18.sp,
+        fontWeight = FontWeight.SemiBold
+    )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PayContactDialogFields(
+    phone: String,
+    amount: String,
+    contactName: String?,
+    recentPayees: List<Pair<String, String>>,
+    isOverCap: Boolean,
+    onPhoneChange: (String) -> Unit,
+    onAmountChange: (String) -> Unit,
+    onSelectPayee: (String, String) -> Unit,
+    onPickContact: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (recentPayees.isNotEmpty()) {
+            RecentPayeesStrip(recentPayees, phone, onSelectPayee)
+        }
+        contactName?.let { SelectedContactBanner(it) }
+        PhoneInputRow(phone, onPhoneChange, onPickContact)
+        AmountInputField(amount, isOverCap, onAmountChange)
+        QuickAmountsRow(amount, onAmountChange)
+        AmountHelperText(isOverCap)
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PayContactAuxiliaryDialogs(
+    showPicker: Boolean,
+    showPermDialog: Boolean,
+    onPickerDismiss: () -> Unit,
+    onContactSelected: (Contact) -> Unit,
+    onPermDismiss: () -> Unit,
+    onPermConfirm: () -> Unit
+) {
+    if (showPicker) {
+        ContactPickerDialog(onDismiss = onPickerDismiss, onContactSelected = onContactSelected)
+    }
+    if (showPermDialog) {
         PermissionExplanationDialog(
             title = stringResource(R.string.home_contacts_perm_title),
             message = stringResource(R.string.home_contacts_perm_message),
             confirmButtonText = stringResource(R.string.action_grant),
-            onConfirm = {
-                showContactPermissionDialog = false
-                contactPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-            },
-            onDismiss = { showContactPermissionDialog = false }
+            onConfirm = onPermConfirm,
+            onDismiss = onPermDismiss
         )
     }
 }
@@ -218,10 +278,7 @@ private fun SelectedContactBanner(name: String) {
         colors = CardDefaults.cardColors(containerColor = accent.accent.copy(alpha = 0.15f)),
         shape = RoundedCornerShape(8.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Person, contentDescription = null, tint = accent.accent, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text(

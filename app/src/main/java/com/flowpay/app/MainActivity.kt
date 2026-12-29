@@ -65,9 +65,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -392,7 +389,7 @@ fun PaymentActionButtons(
 }
 
 /** Scan QR — locked until the *99# connectivity test has passed. */
-@Suppress("UnusedParameter")
+@Suppress("UnusedParameter", "LongMethod")
 @Composable
 private fun ScanQrButton(
     onQRScanClick: () -> Unit,
