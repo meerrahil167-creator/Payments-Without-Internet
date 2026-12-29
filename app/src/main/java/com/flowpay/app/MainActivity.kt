@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -50,13 +51,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.ArrowOutward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PermContactCalendar
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.outlined.Settings
@@ -113,24 +117,28 @@ import com.flowpay.app.data.TestResultsManager
 import com.flowpay.app.helpers.MainActivityHelper
 import com.flowpay.app.managers.PermissionManager
 import com.flowpay.app.payment.Upi123CallStringBuilder
+import com.flowpay.app.payment.UssdQuickCodes
 import com.flowpay.app.payment.messageFor
 import com.flowpay.app.ui.activities.SettingsActivity
 import com.flowpay.app.ui.activities.TransactionHistoryActivity
 import com.flowpay.app.ui.components.TransactionDetailDialog
 import com.flowpay.app.ui.dialogs.ContactPickerDialog
-import com.flowpay.app.ui.theme.BlueAccentTheme
+import com.flowpay.app.ui.theme.FlowpayAccentGreenBright
 import com.flowpay.app.ui.theme.FlowpayDarkGray
 import com.flowpay.app.ui.theme.FlowpayLightGray
 import com.flowpay.app.ui.theme.FlowpayMediumGray
 import com.flowpay.app.ui.theme.FlowpayOutlineGray
 import com.flowpay.app.ui.theme.FlowpayStatusError
+import com.flowpay.app.ui.theme.FlowpayStatusWarning
 import com.flowpay.app.ui.theme.FlowpaySurfaceDim
 import com.flowpay.app.ui.theme.FlowpayTextGray
 import com.flowpay.app.ui.theme.FlowpayTextLightGray
 import com.flowpay.app.ui.theme.FlowpayTextPale
 import com.flowpay.app.ui.theme.FlowpayTheme
 import com.flowpay.app.ui.theme.LocalFlowpayAccentTheme
+import com.flowpay.app.ui.theme.accentThemeFor
 import com.flowpay.app.utils.CurrencyFormat
+import com.flowpay.app.utils.PhoneNumberUtils
 import com.flowpay.app.utils.findComponentActivity
 import com.flowpay.app.viewmodel.MainUiEvent
 import com.flowpay.app.viewmodel.MainViewModel
@@ -151,6 +159,15 @@ class MainActivity : ComponentActivity() {
     // one-shot Activity -> Compose events, replacing the old static callbacks.
     private val mainViewModel: MainViewModel by viewModels()
 
+    // Pending Pay Again payload forwarded from PaymentResultActivity or History
+    private val payAgainRequest = mutableStateOf<PayAgainRequest?>(null)
+
+    private data class PayAgainRequest(
+        val phone: String,
+        val name: String?,
+        val amount: String
+    )
+
     // Launches QRScannerActivity and, on return, un-sticks the QR button's
     // "Opening..." state via a QrScannerClosed event.
     private val qrScannerLauncher = registerForActivityResult(
@@ -167,12 +184,12 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) {
         val granted = PermissionManager.canDrawOverlays(this)
-        val message = if (granted) {
-            "Overlay permission granted. You can now proceed with the transfer."
+        val messageRes = if (granted) {
+            R.string.home_overlay_perm_granted_toast
         } else {
-            "Overlay permission is required for payment protection. Please enable it in Settings."
+            R.string.home_overlay_perm_required_toast
         }
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, messageRes, Toast.LENGTH_SHORT).show()
     }
 
     // Phone-call permission group, requested before dialing or QR scanning.
@@ -280,8 +297,13 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        payAgainRequest.value = extractPayAgainRequest(intent)
+
+        val settingsRepo = FlowpayApplication.from(this)?.settingsRepository
         setContent {
-            CompositionLocalProvider(LocalFlowpayAccentTheme provides BlueAccentTheme) {
+            val themeId = settingsRepo?.settingsFlow?.collectAsState()?.value?.accentTheme
+            val pendingPayAgain by payAgainRequest
+            CompositionLocalProvider(LocalFlowpayAccentTheme provides accentThemeFor(themeId)) {
                 FlowpayTheme {
                     MainScreen(
                         onInitiateTransfer = { phoneNumber, amount ->
@@ -290,15 +312,40 @@ class MainActivity : ComponentActivity() {
                         onQRScanClick = {
                             helper.startQRScanning()
                         },
+                        onDialUssdCode = { code ->
+                            helper.dialUssdQuickCode(code)
+                        },
                         onRequestOverlayPermission = {
                             PermissionManager(this).overlayPermissionSettingsIntent()?.let {
                                 overlayPermissionLauncher.launch(it)
                             }
-                        }
+                        },
+                        payAgainPhone = pendingPayAgain?.phone,
+                        payAgainName = pendingPayAgain?.name,
+                        payAgainAmount = pendingPayAgain?.amount,
+                        onPayAgainConsumed = { payAgainRequest.value = null }
                     )
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractPayAgainRequest(intent)?.let { payAgainRequest.value = it }
+    }
+
+    private fun extractPayAgainRequest(intent: Intent?): PayAgainRequest? {
+        val phone = intent?.getStringExtra(AppConstants.EXTRA_PAY_AGAIN_PHONE)
+            ?.let { PhoneNumberUtils.cleanIndianPhoneNumber(it) }
+            ?.takeIf { it.length == 10 }
+            ?: return null
+        val name = intent.getStringExtra(AppConstants.EXTRA_PAY_AGAIN_NAME)
+        val amount = intent.getStringExtra(AppConstants.EXTRA_PAY_AGAIN_AMOUNT)
+            ?.filter(Char::isDigit)
+            .orEmpty()
+        return PayAgainRequest(phone = phone, name = name, amount = amount)
     }
 
     override fun onPause() {
@@ -423,7 +470,9 @@ private fun ScanQrButton(
         }
 
         Text(
-            text = if (isScanning) stringResource(R.string.home_scan_opening) else stringResource(R.string.home_scan_qr),
+            text = stringResource(
+                if (isScanning) R.string.home_scan_opening else R.string.home_scan_qr
+            ),
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             color = Color.White,
@@ -453,7 +502,7 @@ private fun ScanQrButton(
                 .padding(horizontal = 10.dp, vertical = 4.dp)
         ) {
             Text(
-                text = "OR",
+                text = stringResource(R.string.home_or_divider),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 color = Color.White.copy(alpha = 0.8f)
@@ -532,14 +581,18 @@ private fun PayContactButton(
         ) {
             Icon(
                 imageVector = if (isUpi123Ready) Icons.Default.Person else Icons.Default.Lock,
-                contentDescription = if (isUpi123Ready) "Pay Contact" else "Set up UPI 123 IVR",
+                contentDescription = stringResource(
+                    if (isUpi123Ready) R.string.home_pay_contact else R.string.home_setup_upi123
+                ),
                 tint = if (isUpi123Ready) Color.White else Color.White.copy(alpha = 0.5f),
                 modifier = Modifier.size(32.dp)
             )
         }
 
         Text(
-            text = if (isUpi123Ready) "Pay Contact" else "Set up UPI 123 IVR",
+            text = stringResource(
+                if (isUpi123Ready) R.string.home_pay_contact else R.string.home_setup_upi123
+            ),
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             color = if (isUpi123Ready) Color.White else FlowpayTextLightGray,
@@ -556,14 +609,26 @@ private fun PayContactButton(
 fun MainScreen(
     onInitiateTransfer: (String, String) -> Unit,
     onQRScanClick: () -> Unit,
-    onRequestOverlayPermission: () -> Unit
+    onDialUssdCode: (String) -> Unit,
+    onRequestOverlayPermission: () -> Unit,
+    payAgainPhone: String? = null,
+    payAgainName: String? = null,
+    payAgainAmount: String? = null,
+    onPayAgainConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val sharedPreferences = context.getSharedPreferences(AppConstants.PREFS_NAME, Context.MODE_PRIVATE)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val settingsRepo = remember(context) { FlowpayApplication.from(context)?.settingsRepository }
+    val appSettings = settingsRepo?.settingsFlow?.collectAsState()?.value
+    val overlayEnabled = appSettings?.overlayEnabled ?: true
+    val ussdTimeoutMs = ((appSettings?.ussdTimeout ?: 30).coerceIn(10, 120)) * 1000L
 
     var savedBank by remember {
         mutableStateOf(sharedPreferences.getString(AppConstants.KEY_SELECTED_BANK, "hdfc") ?: "hdfc")
+    }
+    var primarySimId by remember {
+        mutableStateOf(sharedPreferences.getString("selected_primary_sim", "") ?: "")
     }
 
     // Pay Contact dials the UPI 123 IVR, so it stays inactive until the
@@ -586,6 +651,7 @@ fun MainScreen(
         snapshotFlow { lifecycle.currentState }.collect { state ->
             if (state == Lifecycle.State.RESUMED) {
                 savedBank = sharedPreferences.getString(AppConstants.KEY_SELECTED_BANK, "hdfc") ?: "hdfc"
+                primarySimId = sharedPreferences.getString("selected_primary_sim", "") ?: ""
                 isUpi123Ready = testResultsManager.getTestResults()?.upi123Enabled == true
                 isUssdReady = testResultsManager.getTestResults()?.ussdEnabled == true
             }
@@ -599,7 +665,38 @@ fun MainScreen(
     val error by transactionViewModel.error.collectAsState()
 
     var showPayContact by remember { mutableStateOf(false) }
+    var prefillPhone by remember { mutableStateOf("") }
+    var prefillName by remember { mutableStateOf<String?>(null) }
+    var prefillAmount by remember { mutableStateOf("") }
     var isScanning by remember { mutableStateOf(false) }
+
+    val openPayContact: (String, String?, String) -> Unit = { phone, name, amount ->
+        prefillPhone = PhoneNumberUtils.cleanIndianPhoneNumber(phone)
+        prefillName = name
+        prefillAmount = amount.filter(Char::isDigit)
+        showPayContact = true
+    }
+
+    LaunchedEffect(payAgainPhone, payAgainName, payAgainAmount) {
+        if (!payAgainPhone.isNullOrBlank()) {
+            openPayContact(payAgainPhone, payAgainName, payAgainAmount.orEmpty())
+            onPayAgainConsumed()
+        }
+    }
+
+    val recentPayees = remember(recentPayments) {
+        recentPayments
+            .mapNotNull { payment ->
+                val cleaned = PhoneNumberUtils.cleanIndianPhoneNumber(payment.phoneNumber)
+                if (cleaned.length == 10) {
+                    cleaned to (payment.recipientName?.takeIf { it.isNotBlank() } ?: cleaned)
+                } else {
+                    null
+                }
+            }
+            .distinctBy { it.first }
+            .take(6)
+    }
 
     var showSmsPermissionDialog by remember { mutableStateOf(false) }
     var pendingSmsAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -620,7 +717,7 @@ fun MainScreen(
         } else {
             Toast.makeText(
                 context,
-                "SMS permission is required to detect payment confirmations",
+                R.string.home_sms_perm_required_toast,
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -677,9 +774,9 @@ fun MainScreen(
     }
 
     // Safety: never leave the QR button stuck in "Opening..."
-    LaunchedEffect(isScanning) {
+    LaunchedEffect(isScanning, ussdTimeoutMs) {
         if (isScanning) {
-            kotlinx.coroutines.delay(AppConstants.USSD_SESSION_TIMEOUT)
+            kotlinx.coroutines.delay(ussdTimeoutMs)
             if (isScanning) isScanning = false
         }
     }
@@ -724,7 +821,6 @@ fun MainScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .height(220.dp)
                         .shadow(
                             elevation = 8.dp,
                             shape = RoundedCornerShape(20.dp),
@@ -762,7 +858,7 @@ fun MainScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Flowpay",
+                                        text = stringResource(R.string.app_name),
                                         fontSize = 24.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White,
@@ -772,7 +868,7 @@ fun MainScreen(
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
-                                        text = "Payments Without Internet",
+                                        text = stringResource(R.string.home_tagline),
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Normal,
                                         color = Color.White.copy(alpha = 0.95f)
@@ -823,7 +919,7 @@ fun MainScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Settings,
-                                            contentDescription = "Settings",
+                                            contentDescription = stringResource(R.string.home_cd_settings),
                                             tint = Color.White,
                                             modifier = Modifier.size(24.dp)
                                         )
@@ -852,7 +948,7 @@ fun MainScreen(
                                         verticalArrangement = Arrangement.Center
                                     ) {
                                         Text(
-                                            text = "Connected Bank",
+                                            text = stringResource(R.string.home_connected_bank),
                                             fontSize = 12.sp,
                                             color = Color.White.copy(alpha = 0.85f),
                                             maxLines = 1
@@ -879,13 +975,23 @@ fun MainScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.AccountBalanceWallet,
-                                            contentDescription = "Wallet",
+                                            contentDescription = stringResource(R.string.home_cd_wallet),
                                             tint = Color.White,
                                             modifier = Modifier.size(26.dp)
                                         )
                                     }
                                 }
                             }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            RailReadinessBadges(
+                                isUssdReady = isUssdReady && UssdQuickCodes.isUssdSupportedForCarrier(primarySimId),
+                                isUpi123Ready = isUpi123Ready,
+                                onClick = {
+                                    context.startActivity(Intent(context, TestConfigurationActivity::class.java))
+                                }
+                            )
                         }
                     }
                 }
@@ -923,22 +1029,47 @@ fun MainScreen(
                                     Intent(context, TestConfigurationActivity::class.java)
                                 )
                             }
-                            // Overlay permission is required before the payment
-                            // call can show its UI, so ask now — not after the
-                            // user has filled in the transfer details.
-                            !PermissionManager.canDrawOverlays(context) -> {
+                            // Overlay permission is required only when the overlay setting is on.
+                            overlayEnabled && !PermissionManager.canDrawOverlays(context) -> {
                                 showOverlayPermissionDialog = true
                             }
                             !hasSms -> {
-                                pendingSmsAction = { showPayContact = true }
+                                pendingSmsAction = { openPayContact("", null, "") }
                                 showSmsPermissionDialog = true
                             }
-                            else -> showPayContact = true
+                            else -> openPayContact("", null, "")
                         }
                     },
                     isUpi123Ready = isUpi123Ready,
                     isUssdReady = isUssdReady,
                     isScanning = isScanning
+                )
+
+                // Quick Pay recent recipients row
+                if (recentPayees.isNotEmpty() && isUpi123Ready) {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    QuickPayRecipientsRow(
+                        payees = recentPayees,
+                        onSelect = { phone, name -> openPayContact(phone, name, "") }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // Offline *99# quick actions card
+                QuickUssdActionsCard(
+                    carrierId = primarySimId,
+                    onAction = { action ->
+                        if (!UssdQuickCodes.isUssdSupportedForCarrier(primarySimId)) {
+                            Toast.makeText(
+                                context,
+                                R.string.home_quick_action_jio_note,
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            onDialUssdCode(action.code)
+                        }
+                    }
                 )
 
                 Spacer(modifier = Modifier.height(20.dp))
@@ -967,7 +1098,7 @@ fun MainScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.History,
-                                        contentDescription = "History",
+                                        contentDescription = stringResource(R.string.home_cd_history),
                                         modifier = Modifier.size(20.dp),
                                         tint = LocalFlowpayAccentTheme.current.headerGradientStart
                                     )
@@ -975,13 +1106,13 @@ fun MainScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
                                     Text(
-                                        text = "Recent Payments",
+                                        text = stringResource(R.string.home_recent_payments),
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
                                     )
                                     Text(
-                                        text = "Your latest transactions",
+                                        text = stringResource(R.string.home_recent_payments_subtitle),
                                         fontSize = 12.sp,
                                         color = FlowpayTextLightGray
                                     )
@@ -994,7 +1125,7 @@ fun MainScreen(
                                 }
                             ) {
                                 Text(
-                                    text = "View All",
+                                    text = stringResource(R.string.home_view_all),
                                     fontSize = 12.sp,
                                     color = LocalFlowpayAccentTheme.current.accent
                                 )
@@ -1018,7 +1149,7 @@ fun MainScreen(
                                     )
                                     Spacer(modifier = Modifier.height(20.dp))
                                     Text(
-                                        text = "Loading transactions...",
+                                        text = stringResource(R.string.home_loading_transactions),
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = FlowpayTextLightGray
@@ -1034,14 +1165,14 @@ fun MainScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
-                                        text = "Failed to load transactions",
+                                        text = stringResource(R.string.home_failed_load_transactions),
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color.White
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
-                                        text = error ?: "Unknown error",
+                                        text = error ?: stringResource(R.string.home_unknown_error),
                                         fontSize = 13.sp,
                                         color = FlowpayTextLightGray,
                                         textAlign = TextAlign.Center
@@ -1049,7 +1180,7 @@ fun MainScreen(
                                     Spacer(modifier = Modifier.height(16.dp))
                                     TextButton(onClick = { transactionViewModel.refresh() }) {
                                         Text(
-                                            text = "Retry",
+                                            text = stringResource(R.string.home_retry),
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = LocalFlowpayAccentTheme.current.headerGradientStart
@@ -1073,21 +1204,21 @@ fun MainScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.History,
-                                            contentDescription = "No transactions",
+                                            contentDescription = stringResource(R.string.home_cd_no_transactions),
                                             modifier = Modifier.size(32.dp),
                                             tint = FlowpayTextLightGray
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(20.dp))
                                     Text(
-                                        text = "No transactions yet",
+                                        text = stringResource(R.string.home_no_transactions),
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color.White
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
-                                        text = "Your payment history will appear here",
+                                        text = stringResource(R.string.home_no_transactions_subtitle),
                                         fontSize = 13.sp,
                                         color = FlowpayTextLightGray,
                                         textAlign = TextAlign.Center
@@ -1126,6 +1257,10 @@ fun MainScreen(
                     onDelete = {
                         transactionViewModel.deleteTransaction(transaction)
                         transactionViewModel.clearSelectedTransaction()
+                    },
+                    onPayAgain = { phone, name, amount ->
+                        transactionViewModel.clearSelectedTransaction()
+                        openPayContact(phone, name, amount.substringBefore('.'))
                     }
                 )
             }
@@ -1133,6 +1268,10 @@ fun MainScreen(
             // Dialogs
             if (showPayContact) {
                 PayContactDialog(
+                    initialPhone = prefillPhone,
+                    initialName = prefillName,
+                    initialAmount = prefillAmount,
+                    recentPayees = recentPayees,
                     onDismiss = { showPayContact = false },
                     onConfirm = { phone, amt ->
                         if (permissionManager?.checkSMSPermissions() != true) {
@@ -1151,9 +1290,9 @@ fun MainScreen(
 
             if (showOverlayPermissionDialog) {
                 PermissionExplanationDialog(
-                    title = "Overlay Permission",
-                    message = "Flowpay needs overlay permission to show a payment UI anchor during the call. This keeps your transaction details visible while the call is in progress.",
-                    confirmButtonText = "Grant",
+                    title = stringResource(R.string.home_overlay_perm_title),
+                    message = stringResource(R.string.home_overlay_perm_message),
+                    confirmButtonText = stringResource(R.string.action_grant),
                     onConfirm = {
                         showOverlayPermissionDialog = false
                         onRequestOverlayPermission()
@@ -1164,9 +1303,9 @@ fun MainScreen(
 
             if (showSmsPermissionDialog) {
                 PermissionExplanationDialog(
-                    title = "SMS Permission",
-                    message = "Flowpay reads incoming bank SMS only while a payment is in progress, to detect the confirmation. It never reads your inbox and nothing leaves the device.",
-                    confirmButtonText = "Grant",
+                    title = stringResource(R.string.home_sms_perm_title),
+                    message = stringResource(R.string.home_sms_perm_message),
+                    confirmButtonText = stringResource(R.string.action_grant),
                     onConfirm = {
                         showSmsPermissionDialog = false
                         // Only RECEIVE_SMS is declared in the manifest and
@@ -1268,18 +1407,251 @@ private fun TransactionItemAmount(amount: Double, status: PaymentStatus) {
 }
 
 @Composable
+private fun RailReadinessBadges(
+    isUssdReady: Boolean,
+    isUpi123Ready: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RailStatusPill(
+            label = stringResource(
+                if (isUssdReady) R.string.home_rail_ussd_ready else R.string.home_rail_ussd_setup
+            ),
+            ready = isUssdReady,
+            onClick = onClick
+        )
+        RailStatusPill(
+            label = stringResource(
+                if (isUpi123Ready) R.string.home_rail_123_ready else R.string.home_rail_123_setup
+            ),
+            ready = isUpi123Ready,
+            onClick = onClick
+        )
+    }
+}
+
+@Composable
+private fun RailStatusPill(
+    label: String,
+    ready: Boolean,
+    onClick: () -> Unit
+) {
+    val dotColor = if (ready) FlowpayAccentGreenBright else FlowpayStatusWarning
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Black.copy(alpha = 0.22f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun QuickPayRecipientsRow(
+    payees: List<Pair<String, String>>,
+    onSelect: (phone: String, name: String) -> Unit
+) {
+    val accent = LocalFlowpayAccentTheme.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.home_quick_pay),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = FlowpayTextPale,
+            modifier = Modifier.padding(bottom = 10.dp, start = 4.dp)
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(payees, key = { it.first }) { (phone, name) ->
+                val initial = name.firstOrNull()?.uppercaseChar() ?: '?'
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .width(64.dp)
+                        .clickable { onSelect(phone, name) }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(accent.primary.copy(alpha = 0.18f))
+                            .border(1.dp, accent.primary.copy(alpha = 0.4f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = initial.toString(),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accent.primary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = name,
+                        fontSize = 11.sp,
+                        color = FlowpayTextPale,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickUssdActionsCard(
+    carrierId: String,
+    onAction: (UssdQuickCodes.Action) -> Unit
+) {
+    val accent = LocalFlowpayAccentTheme.current
+    val supported = UssdQuickCodes.isUssdSupportedForCarrier(carrierId)
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = FlowpayDarkGray),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = stringResource(R.string.home_quick_actions),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White
+            )
+            if (!supported) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.home_quick_action_jio_note),
+                    fontSize = 11.sp,
+                    color = FlowpayStatusWarning
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuickUssdTile(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Default.AccountBalance,
+                    label = stringResource(R.string.home_quick_action_balance),
+                    enabled = supported,
+                    tint = accent.primary,
+                    onClick = { onAction(UssdQuickCodes.Action.CHECK_BALANCE) }
+                )
+                QuickUssdTile(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Default.Pin,
+                    label = stringResource(R.string.home_quick_action_pin),
+                    enabled = supported,
+                    tint = accent.primary,
+                    onClick = { onAction(UssdQuickCodes.Action.UPI_PIN) }
+                )
+                QuickUssdTile(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Default.Person,
+                    label = stringResource(R.string.home_quick_action_profile),
+                    enabled = supported,
+                    tint = accent.primary,
+                    onClick = { onAction(UssdQuickCodes.Action.MY_PROFILE) }
+                )
+                QuickUssdTile(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Default.Dialpad,
+                    label = stringResource(R.string.home_quick_action_menu),
+                    enabled = supported,
+                    tint = accent.primary,
+                    onClick = { onAction(UssdQuickCodes.Action.MENU) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickUssdTile(
+    modifier: Modifier = Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    enabled: Boolean,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    val contentColor = if (enabled) tint else FlowpayTextGray
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(FlowpayMediumGray.copy(alpha = if (enabled) 0.7f else 0.35f))
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = contentColor,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (enabled) Color.White else FlowpayTextGray,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
 fun PayContactDialog(
+    initialPhone: String = "",
+    initialName: String? = null,
+    initialAmount: String = "",
+    recentPayees: List<Pair<String, String>> = emptyList(),
     onDismiss: () -> Unit,
     onConfirm: (String, String) -> Unit
 ) {
     val context = LocalContext.current
     val hostActivity = remember(context) { context.findComponentActivity() }
-    var phoneNumber by remember { mutableStateOf("") }
-    var amount by remember { mutableStateOf("") }
+    var phoneNumber by remember(initialPhone) {
+        mutableStateOf(PhoneNumberUtils.cleanIndianPhoneNumber(initialPhone))
+    }
+    var amount by remember(initialAmount) {
+        mutableStateOf(initialAmount.filter(Char::isDigit).take(6))
+    }
     // UPI 123Pay's IVR will not accept 5000 or more (AppConstants
     // .UPI123PAY_MAX_AMOUNT = 4999), so the cap is enforced before dialling.
     val isOverCap = (amount.toLongOrNull() ?: 0L) > AppConstants.UPI123PAY_MAX_AMOUNT.toLong()
-    var selectedContactName by remember { mutableStateOf<String?>(null) }
+    var selectedContactName by remember(initialName) { mutableStateOf(initialName) }
     var showContactPicker by remember { mutableStateOf(false) }
     var showContactPermissionDialog by remember { mutableStateOf(false) }
     val permissionManager = remember(hostActivity) {
@@ -1296,14 +1668,53 @@ fun PayContactDialog(
         containerColor = FlowpayDarkGray,
         title = {
             Text(
-                text = "Pay Contact",
+                text = stringResource(R.string.home_pay_contact),
                 color = Color.White,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (recentPayees.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.home_recent_payees),
+                        color = FlowpayTextLightGray,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(recentPayees, key = { it.first }) { (num, name) ->
+                            val selected = phoneNumber == num
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) {
+                                    LocalFlowpayAccentTheme.current.accent.copy(alpha = 0.25f)
+                                } else {
+                                    FlowpayMediumGray
+                                },
+                                modifier = Modifier.clickable {
+                                    phoneNumber = num
+                                    selectedContactName = name.takeIf { it != num }
+                                }
+                            ) {
+                                Text(
+                                    text = name,
+                                    color = if (selected) {
+                                        LocalFlowpayAccentTheme.current.accent
+                                    } else {
+                                        FlowpayTextPale
+                                    },
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 selectedContactName?.let { name ->
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -1326,7 +1737,7 @@ fun PayContactDialog(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Sending to: $name",
+                                text = stringResource(R.string.home_sending_to, name),
                                 color = LocalFlowpayAccentTheme.current.accent,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium
@@ -1343,10 +1754,8 @@ fun PayContactDialog(
                     OutlinedTextField(
                         value = phoneNumber,
                         onValueChange = {
-                            if (it.all { char -> char.isDigit() } && it.length <= 10) {
-                                phoneNumber = it
-                                selectedContactName = null
-                            }
+                            phoneNumber = PhoneNumberUtils.cleanIndianPhoneNumber(it)
+                            selectedContactName = null
                         },
                         label = {
                             Text(stringResource(R.string.home_field_mobile_label), color = FlowpayTextLightGray)
@@ -1354,7 +1763,24 @@ fun PayContactDialog(
                         placeholder = {
                             Text(stringResource(R.string.home_field_mobile_hint), color = FlowpayTextGray)
                         },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        trailingIcon = {
+                            if (phoneNumber.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        phoneNumber = ""
+                                        selectedContactName = null
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = stringResource(R.string.home_cd_clear),
+                                        tint = FlowpayTextLightGray,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -1373,7 +1799,7 @@ fun PayContactDialog(
                             if (pm == null) {
                                 Toast.makeText(
                                     context.applicationContext,
-                                    "Unable to open contacts from this screen.",
+                                    R.string.home_contacts_unavailable,
                                     Toast.LENGTH_SHORT
                                 ).show()
                                 return@IconButton
@@ -1394,7 +1820,7 @@ fun PayContactDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Default.PermContactCalendar,
-                            contentDescription = "Select Contact",
+                            contentDescription = stringResource(R.string.home_cd_select_contact),
                             tint = LocalFlowpayAccentTheme.current.accent
                         )
                     }
@@ -1413,6 +1839,18 @@ fun PayContactDialog(
                     placeholder = {
                         Text(stringResource(R.string.home_field_amount_hint), color = FlowpayTextGray)
                     },
+                    trailingIcon = {
+                        if (amount.isNotEmpty()) {
+                            IconButton(onClick = { amount = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(R.string.home_cd_clear),
+                                    tint = FlowpayTextLightGray,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     isError = isOverCap,
@@ -1427,15 +1865,49 @@ fun PayContactDialog(
                     )
                 )
 
-                // Told here, in the dialog, while the number can still be
-                // corrected. The IVR itself only rejects an over-cap amount
-                // mid-call, after the user has already dialled.
+                // Quick amount chips
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(AppConstants.QUICK_PAY_AMOUNTS) { preset ->
+                        val selected = amount == preset
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) {
+                                LocalFlowpayAccentTheme.current.accent.copy(alpha = 0.25f)
+                            } else {
+                                FlowpayMediumGray
+                            },
+                            modifier = Modifier.clickable { amount = preset }
+                        ) {
+                            Text(
+                                text = stringResource(R.string.amount_rupees, CurrencyFormat.inr(preset)),
+                                color = if (selected) {
+                                    LocalFlowpayAccentTheme.current.accent
+                                } else {
+                                    FlowpayTextPale
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
                 if (isOverCap) {
                     Text(
                         text = Upi123CallStringBuilder.Reason.AMOUNT_ABOVE_CAP.messageFor(context),
                         color = FlowpayStatusError,
                         fontSize = 12.sp,
                         lineHeight = 16.sp
+                    )
+                } else {
+                    Text(
+                        text = stringResource(
+                            R.string.home_cap_helper,
+                            CurrencyFormat.inr(AppConstants.UPI123PAY_MAX_AMOUNT)
+                        ),
+                        color = FlowpayTextLightGray,
+                        fontSize = 11.sp
                     )
                 }
             }
@@ -1468,7 +1940,7 @@ fun PayContactDialog(
         ContactPickerDialog(
             onDismiss = { showContactPicker = false },
             onContactSelected = { contact ->
-                phoneNumber = contact.phoneNumber
+                phoneNumber = PhoneNumberUtils.cleanIndianPhoneNumber(contact.phoneNumber)
                 selectedContactName = contact.name
                 showContactPicker = false
             }
@@ -1477,9 +1949,9 @@ fun PayContactDialog(
 
     if (showContactPermissionDialog) {
         PermissionExplanationDialog(
-            title = "Contacts Permission",
-            message = "Flowpay needs access to your contacts so you can pick a recipient by name instead of typing their number.",
-            confirmButtonText = "Grant",
+            title = stringResource(R.string.home_contacts_perm_title),
+            message = stringResource(R.string.home_contacts_perm_message),
+            confirmButtonText = stringResource(R.string.action_grant),
             onConfirm = {
                 showContactPermissionDialog = false
                 contactPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)

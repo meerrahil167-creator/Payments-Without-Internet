@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
 import android.util.Log
+import com.flowpay.app.FlowpayApplication
 import com.flowpay.app.helpers.TransactionDetector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,16 @@ class SimpleSMSReceiver : BroadcastReceiver() {
         if (body.isBlank()) return
 
         Log.d(TAG, "SMS received")
+
+        val smsEnabled = FlowpayApplication.from(context)
+            ?.settingsRepository
+            ?.settingsFlow
+            ?.value
+            ?.smsDetectionEnabled ?: true
+        if (!smsEnabled) {
+            Log.d(TAG, "SMS confirmation detection disabled in settings")
+            return
+        }
 
         val detector = TransactionDetector.getInstance(context)
         if (!detector.shouldProcessSMS()) {

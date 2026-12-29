@@ -9,6 +9,7 @@ package com.flowpay.app.data
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.flowpay.app.constants.AppConstants
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,7 +30,9 @@ class SettingsRepository(private val context: Context) {
         val overlayEnabled: Boolean = true,
         val debugMode: Boolean = false,
         val setupCompleted: Boolean = false,
-        val testConfigCompleted: Boolean = false
+        val testConfigCompleted: Boolean = false,
+        val upiServiceNumber: String = AppConstants.DEFAULT_UPI_SERVICE_NUMBER,
+        val accentTheme: String = AppConstants.DEFAULT_ACCENT_THEME
     )
 
     fun saveSettings(settings: SavedSettings) {
@@ -41,11 +44,19 @@ class SettingsRepository(private val context: Context) {
             putBoolean("debug_mode", settings.debugMode)
             putBoolean("setup_completed", settings.setupCompleted)
             putBoolean("test_config_completed", settings.testConfigCompleted)
+            putString("upi_service_number", settings.upiServiceNumber)
+            putString("accent_theme", settings.accentTheme)
         }
         _settingsFlow.value = settings
     }
 
     private fun loadSettings(): SavedSettings {
+        val savedServiceNumber = prefs.getString("upi_service_number", null)
+            ?.takeIf { it.isNotBlank() }
+            ?: AppConstants.DEFAULT_UPI_SERVICE_NUMBER
+        val savedTheme = prefs.getString("accent_theme", null)
+            ?.takeIf { it.isNotBlank() }
+            ?: AppConstants.DEFAULT_ACCENT_THEME
         return SavedSettings(
             bankId = prefs.getString("bank_id", "hdfc") ?: "hdfc",
             ussdTimeout = prefs.getInt("ussd_timeout", 30),
@@ -53,7 +64,9 @@ class SettingsRepository(private val context: Context) {
             overlayEnabled = prefs.getBoolean("overlay_enabled", true),
             debugMode = prefs.getBoolean("debug_mode", false),
             setupCompleted = prefs.getBoolean("setup_completed", false),
-            testConfigCompleted = prefs.getBoolean("test_config_completed", false)
+            testConfigCompleted = prefs.getBoolean("test_config_completed", false),
+            upiServiceNumber = savedServiceNumber,
+            accentTheme = savedTheme
         )
     }
 

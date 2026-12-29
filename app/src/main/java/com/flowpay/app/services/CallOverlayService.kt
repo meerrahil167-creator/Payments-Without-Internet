@@ -80,6 +80,15 @@ class CallOverlayService : Service() {
          * Shows the call overlay with payment details
          */
         fun showOverlay(context: Context, phoneNumber: String, amount: String) {
+            val overlayEnabled = FlowpayApplication.from(context)
+                ?.settingsRepository
+                ?.settingsFlow
+                ?.value
+                ?.overlayEnabled ?: true
+            if (!overlayEnabled) {
+                Log.d(TAG, "Call overlay disabled in settings")
+                return
+            }
             try {
                 Log.d(TAG, "=== Starting call overlay ===")
 

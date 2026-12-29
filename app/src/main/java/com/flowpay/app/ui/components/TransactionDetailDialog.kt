@@ -3,6 +3,8 @@
 
 package com.flowpay.app.ui.components
 
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -13,6 +15,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -41,6 +46,7 @@ import com.flowpay.app.ui.theme.FlowpayTextPale
 import com.flowpay.app.ui.theme.LocalFlowpayAccentTheme
 import com.flowpay.app.ui.theme.statusColor
 import com.flowpay.app.utils.CurrencyFormat
+import com.flowpay.app.utils.TransactionExport
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -49,12 +55,18 @@ import java.util.Locale
 fun TransactionDetailDialog(
     transaction: Transaction,
     onDismiss: () -> Unit,
-    onDelete: (() -> Unit)? = null
+    onDelete: (() -> Unit)? = null,
+    onPayAgain: ((phone: String, name: String?, amount: String) -> Unit)? = null
 ) {
+    val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val accent = LocalFlowpayAccentTheme.current
     val statusColor = statusColor(transaction.status)
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    val copyAndToast: (String) -> Unit = { value ->
+        clipboardManager.setText(AnnotatedString(value))
+        Toast.makeText(context, R.string.toast_copied, Toast.LENGTH_SHORT).show()
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -170,7 +182,7 @@ fun TransactionDetailDialog(
                             DetailRow(
                                 label = stringResource(R.string.label_bank_reference),
                                 value = transaction.bankRef,
-                                onCopy = { clipboardManager.setText(AnnotatedString(transaction.bankRef)) }
+                                onCopy = { copyAndToast(transaction.bankRef) }
                             )
                             DetailDivider()
                         }
@@ -179,7 +191,7 @@ fun TransactionDetailDialog(
                         DetailRow(
                             label = stringResource(R.string.label_bank),
                             value = transaction.bankName,
-                            onCopy = { clipboardManager.setText(AnnotatedString(transaction.bankName)) }
+                            onCopy = { copyAndToast(transaction.bankName) }
                         )
 
                         // Recipient
@@ -188,7 +200,7 @@ fun TransactionDetailDialog(
                             DetailRow(
                                 label = stringResource(R.string.detail_label_recipient),
                                 value = transaction.recipientName,
-                                onCopy = { clipboardManager.setText(AnnotatedString(transaction.recipientName)) }
+                                onCopy = { copyAndToast(transaction.recipientName) }
                             )
                         }
 
@@ -198,7 +210,7 @@ fun TransactionDetailDialog(
                             DetailRow(
                                 label = stringResource(R.string.detail_label_phone_number),
                                 value = transaction.phoneNumber,
-                                onCopy = { clipboardManager.setText(AnnotatedString(transaction.phoneNumber)) }
+                                onCopy = { copyAndToast(transaction.phoneNumber) }
                             )
                         }
 
@@ -208,7 +220,7 @@ fun TransactionDetailDialog(
                             DetailRow(
                                 label = stringResource(R.string.label_upi_id),
                                 value = transaction.upiId,
-                                onCopy = { clipboardManager.setText(AnnotatedString(transaction.upiId)) }
+                                onCopy = { copyAndToast(transaction.upiId) }
                             )
                         }
 
@@ -218,11 +230,7 @@ fun TransactionDetailDialog(
                         DetailRow(
                             label = stringResource(R.string.label_date_time),
                             value = formatFullDate(transaction.timestamp),
-                            onCopy = {
-                                clipboardManager.setText(
-                                    AnnotatedString(formatFullDate(transaction.timestamp))
-                                )
-                            }
+                            onCopy = { copyAndToast(formatFullDate(transaction.timestamp)) }
                         )
                     }
                 }
@@ -254,9 +262,91 @@ fun TransactionDetailDialog(
                     }
                 }
 
+                // Action buttons: Share Receipt + optional Pay Again
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val shareChooserTitle = stringResource(R.string.share_receipt_chooser)
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                val receipt = TransactionExport.buildReceiptText(transaction)
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, receipt)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, shareChooserTitle))
+                            },
+                        shape = RoundedCornerShape(12.dp),
+                        color = FlowpayDarkGray
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_share),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    val phone = transaction.phoneNumber?.takeIf { it.isNotBlank() }
+                    if (onPayAgain != null && phone != null) {
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onPayAgain(phone, transaction.recipientName, transaction.amount)
+                                },
+                            shape = RoundedCornerShape(12.dp),
+                            color = accent.primary.copy(alpha = 0.2f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Replay,
+                                    contentDescription = null,
+                                    tint = accent.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.action_pay_again),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = accent.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Delete button
                 if (onDelete != null) {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -297,8 +387,7 @@ fun TransactionDetailDialog(
             },
             text = {
                 Text(
-                    "This removes the record from your history on this device. " +
-                        "It cannot be undone and does not affect the actual payment.",
+                    stringResource(R.string.detail_delete_confirm_body),
                     fontSize = 14.sp,
                     lineHeight = 20.sp
                 )
@@ -366,7 +455,7 @@ private fun DetailRow(
         ) {
             Icon(
                 imageVector = Icons.Default.ContentCopy,
-                contentDescription = "Copy",
+                contentDescription = stringResource(R.string.detail_cd_copy),
                 modifier = Modifier.size(14.dp),
                 tint = FlowpayTextLightGray
             )

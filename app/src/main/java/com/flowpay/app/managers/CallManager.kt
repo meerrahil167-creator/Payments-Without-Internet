@@ -16,10 +16,12 @@ import android.util.Log
 import android.widget.Toast
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
+import com.flowpay.app.FlowpayApplication
 import com.flowpay.app.R
 import com.flowpay.app.constants.AppConstants
 import com.flowpay.app.constants.PermissionConstants
 import com.flowpay.app.payment.Upi123CallStringBuilder
+import com.flowpay.app.payment.UssdQuickCodes
 import com.flowpay.app.payment.messageFor
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -283,6 +285,46 @@ class CallManager(private val context: Context) {
      */
     fun isCallInProgress(): Boolean = _isCallInProgress.value
 
+    private fun activeUpiServiceNumber(): String {
+        val configured = FlowpayApplication.from(context)
+            ?.settingsRepository
+            ?.settingsFlow
+            ?.value
+            ?.upiServiceNumber
+        return configured?.takeIf { it.isNotBlank() } ?: AppConstants.DEFAULT_UPI_SERVICE_NUMBER
+    }
+
+    /**
+     * Dials a *99# USSD quick-action shortcode directly (e.g. balance check,
+     * UPI PIN setup, profile, or main menu). Returns true if launched.
+     */
+    fun dialUssdQuickCode(code: String): Boolean {
+        val hasCallPermission = ContextCompat.checkSelfPermission(
+            context,
+            PermissionConstants.CRITICAL_PERMISSIONS[0]
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasCallPermission) {
+            Toast.makeText(context, R.string.error_call_permission_required_ussd, Toast.LENGTH_SHORT).show()
+            return false
+        }
+        return try {
+            val intent = Intent(Intent.ACTION_CALL).apply {
+                data = Uri.parse(UssdQuickCodes.encodeTelUri(code))
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(intent)
+            true
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Security exception dialing USSD quick code", e)
+            Toast.makeText(context, R.string.error_call_permission_denied, Toast.LENGTH_SHORT).show()
+            false
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to dial USSD quick code", e)
+            Toast.makeText(context, R.string.error_ussd_call_failed, Toast.LENGTH_SHORT).show()
+            false
+        }
+    }
+
     /**
      * Constructs the UPI123 call string in the format: tel:<serviceNumber>,,1,<phoneNumber>,,<amount>,,1
      * Validation and construction live in the pure, unit-tested Upi123CallStringBuilder.
@@ -290,7 +332,7 @@ class CallManager(private val context: Context) {
     fun constructUPI123CallString(phoneNumber: String, amount: String): String {
         return when (
             val result = Upi123CallStringBuilder.build(
-                AppConstants.DEFAULT_UPI_SERVICE_NUMBER,
+                activeUpiServiceNumber(),
                 phoneNumber,
                 amount
             )
@@ -307,7 +349,7 @@ class CallManager(private val context: Context) {
     fun initiateUPI123Call(phoneNumber: String, amount: String): Boolean {
         return try {
             val result = Upi123CallStringBuilder.build(
-                AppConstants.DEFAULT_UPI_SERVICE_NUMBER,
+                activeUpiServiceNumber(),
                 phoneNumber.orEmpty(),
                 amount.orEmpty()
             )
@@ -331,7 +373,7 @@ class CallManager(private val context: Context) {
                 Log.e(TAG, "CALL_PHONE permission not granted")
                 Toast.makeText(
                     context,
-                    "Phone call permission is required for manual payments. Please grant permission in Settings.",
+                    R.string.toast_call_perm_manual,
                     Toast.LENGTH_LONG
                 ).show()
                 return false

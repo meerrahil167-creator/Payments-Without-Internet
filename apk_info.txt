@@ -1,6 +1,3 @@
-Flowpay Release APK has been generated and is located at:
-1. /Flowpay-release.apk
-2. /app-release.apk
-3. app/build/outputs/apk/release/app-release.apk
-Size: ~16 MB
-Signed with debugConfig (ready to install on Android devices)
+Flowpay v1.1.0 Release APK is built and published automatically via GitHub Actions (.github/workflows/release.yml).
+Download the latest APK and SHA-256 checksum from:
+https://github.com/meerrahil167-creator/Payments-Without-Internet/releases/latest

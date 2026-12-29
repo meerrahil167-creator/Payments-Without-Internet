@@ -181,7 +181,14 @@ class MainActivityHelper(
             return
         }
 
-        if (permissionManager?.checkOverlayPermission() != true || !Settings.canDrawOverlays(context)) {
+        val overlayEnabled = FlowpayApplication.from(context)
+            ?.settingsRepository
+            ?.settingsFlow
+            ?.value
+            ?.overlayEnabled ?: true
+        val overlayMissing = permissionManager?.checkOverlayPermission() != true ||
+            !Settings.canDrawOverlays(context)
+        if (overlayEnabled && overlayMissing) {
             Log.d(TAG, "Overlay permission not granted, showing explanation dialog")
             uiCallback.showOverlayPermissionExplanation()
             return
@@ -220,6 +227,19 @@ class MainActivityHelper(
             sessionManager.onDialFailed("Could not start the payment call")
             TransactionDetector.getInstance(context).stopOperation()
         }
+    }
+
+    /**
+     * Dials an offline *99# USSD quick-action shortcode after checking phone
+     * permissions. Requests permissions through the Activity if missing.
+     */
+    fun dialUssdQuickCode(code: String) {
+        if (permissionManager?.hasPhonePermissions() != true) {
+            uiCallback.showToast(context.getString(R.string.error_call_permission_required_ussd))
+            uiCallback.requestPhonePermissions()
+            return
+        }
+        callManager?.dialUssdQuickCode(code)
     }
 
     /**

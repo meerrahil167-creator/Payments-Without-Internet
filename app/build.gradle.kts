@@ -43,8 +43,8 @@ android {
         // versionCode is monotonic and independent of versionName: builds with
         // code 4 exist on test hardware, and Android refuses downgrades, so
         // this only ever goes up even though the public name restarts at 1.0.0.
-        versionCode = 6
-        versionName = "1.0.1"
+        versionCode = 7
+        versionName = "1.1.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -56,12 +56,6 @@ android {
     }
 
     signingConfigs {
-        create("debugConfig") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
         create("release") {
             if (keystorePropertiesFile.exists()) {
                 storeFile = file(keystoreProp("storeFile"))
@@ -75,11 +69,13 @@ android {
     buildTypes {
         release {
             // Sign with the release key when keystore.properties is present;
-            // otherwise sign with debugConfig so the APK is installable.
-            if (keystorePropertiesFile.exists()) {
-                signingConfig = signingConfigs.getByName("release")
-            } else {
-                signingConfig = signingConfigs.getByName("debugConfig")
+            // leave unsigned when -PallowUnsigned is requested (CI size gate);
+            // otherwise fall back to AGP's auto-generated debug keystore so the
+            // APK builds cleanly and stays installable on every machine.
+            signingConfig = when {
+                keystorePropertiesFile.exists() -> signingConfigs.getByName("release")
+                project.hasProperty("allowUnsigned") -> null
+                else -> signingConfigs.getByName("debug")
             }
             isMinifyEnabled = true
             isShrinkResources = true
@@ -97,7 +93,7 @@ android {
             }
         }
         debug {
-            signingConfig = signingConfigs.getByName("debugConfig")
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             isDebuggable = true
             buildConfigField("boolean", "DEBUG_LOGS", "true")

@@ -17,6 +17,15 @@ object AppConstants {
 
     // Default values
     const val DEFAULT_UPI_SERVICE_NUMBER = "08045163666"
+    const val DEFAULT_ACCENT_THEME = "blue"
+
+    // Quick-select preset amounts (whole rupees, all within UPI123PAY_MAX_AMOUNT)
+    val QUICK_PAY_AMOUNTS = listOf("50", "100", "200", "500", "1000", "2000")
+
+    // Intent extras used by Pay Again actions
+    const val EXTRA_PAY_AGAIN_PHONE = "extra_pay_again_phone"
+    const val EXTRA_PAY_AGAIN_NAME = "extra_pay_again_name"
+    const val EXTRA_PAY_AGAIN_AMOUNT = "extra_pay_again_amount"
 
     // Per-transaction cap for the UPI 123Pay IVR rail: the flow accepts
     // amounts strictly below Rs 5,000, so Rs 4,999 is the highest that goes

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## 1.1.0 - 2026-12-29
+
+### Added
+- **Upgraded Pay Contact flow:** Quick amount chips (₹50–₹2,000), automatic `+91` / formatting cleanup on pasted Indian numbers, recent payees strip, clear buttons on inputs, and live UPI 123Pay cap guidance.
+- **Offline `*99#` Quick Actions on Home:** One-tap Balance Check (`*99*3#`), UPI PIN (`*99*7#`), My Profile (`*99*4#`), and `*99#` Menu with Jio compatibility notice, live rail readiness pills, and Quick Pay repeat avatars.
+- **Richer Transaction History:** Spending summary card (This Month / Total Paid / ok & failed counts), status filter chips (All / Success / Failed / Pending / Unverified), search across bank reference and UPI ID, and formula-safe CSV export via system share sheet.
+- **Share Receipt & Pay Again:** Available on both `PaymentResultActivity` and `TransactionDetailDialog`, plus tap-to-copy bank reference with toast feedback.
+- **Enhanced Settings:** Custom UPI 123Pay IVR service number dialog with validation and reset-to-default, wired SMS detection toggle, wired in-call overlay toggle, USSD session timeout selector (15s–60s), 4 live Accent Themes (Blue, Emerald, Violet, Amber), Overlay & Notification permission rows, and Connectivity Re-test shortcut.
+- **Automated APK Release Workflow:** Added `.github/workflows/release.yml` to verify, build, checksum, and publish `Flowpay-vX.Y.Z.apk` to GitHub Releases on `v*` tag pushes.
+- **Unit tests:** Added `UssdQuickCodesTest`, `TransactionExportTest`, and `PhoneNumberUtilsTest`.
+
+### Fixed
+- Fixed clean-runner release signing fallback in `app/build.gradle.kts` to use AGP's built-in `debug` keystore instead of referencing a missing `debug.keystore` file.
+- Extracted remaining hardcoded UI strings in `MainActivity`, `SettingsActivity`, `TransactionHistoryActivity`, `TransactionDetailDialog`, and `CallManager` into `strings.xml`.
+
 ## 1.0.1 - 2026-10-03
 
 The first signed APK offered through GitHub Releases. The maintainer completed

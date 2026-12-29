@@ -41,8 +41,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.collectAsState
+import com.flowpay.app.FlowpayApplication
 import com.flowpay.app.helpers.SetupHelper
-import com.flowpay.app.ui.theme.BlueAccentTheme
 import com.flowpay.app.ui.theme.FlowpayDarkGray
 import com.flowpay.app.ui.theme.FlowpayDisabledGray
 import com.flowpay.app.ui.theme.FlowpayLightGray
@@ -51,6 +52,7 @@ import com.flowpay.app.ui.theme.FlowpaySurfaceDim
 import com.flowpay.app.ui.theme.FlowpayTextLightGray
 import com.flowpay.app.ui.theme.FlowpayTheme
 import com.flowpay.app.ui.theme.LocalFlowpayAccentTheme
+import com.flowpay.app.ui.theme.accentThemeFor
 
 class SetupActivity : ComponentActivity() {
     private lateinit var setupHelper: SetupHelper
@@ -77,8 +79,10 @@ class SetupActivity : ComponentActivity() {
         setTheme(R.style.Theme_Flowpay)
         // Edge-to-edge: Compose insets are the single source of padding (see MainActivity).
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        val settingsRepo = FlowpayApplication.from(this)?.settingsRepository
         setContent {
-            CompositionLocalProvider(LocalFlowpayAccentTheme provides BlueAccentTheme) {
+            val themeId = settingsRepo?.settingsFlow?.collectAsState()?.value?.accentTheme
+            CompositionLocalProvider(LocalFlowpayAccentTheme provides accentThemeFor(themeId)) {
                 FlowpayTheme {
                     SetupScreen(setupHelper = setupHelper)
                 }

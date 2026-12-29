@@ -6,6 +6,9 @@ package com.flowpay.app.ui.activities
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
@@ -20,15 +23,19 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.cardview.widget.CardView
 import androidx.core.content.ContextCompat
 import com.flowpay.app.MainActivity
 import com.flowpay.app.R
+import com.flowpay.app.constants.AppConstants
 import com.flowpay.app.data.TransactionStatus
 import com.flowpay.app.helpers.TransactionDetector
 import com.flowpay.app.utils.CurrencyFormat
+import com.flowpay.app.utils.ReceiptData
+import com.flowpay.app.utils.TransactionExport
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -50,6 +57,13 @@ class PaymentResultActivity : AppCompatActivity() {
     private lateinit var recipientLabel: TextView // NEW
     private lateinit var recipientText: TextView // NEW
     private lateinit var doneButton: Button
+    private lateinit var shareReceiptButton: Button
+    private lateinit var payAgainButton: Button
+    private lateinit var secondaryActionsLayout: LinearLayout
+    private var currentReceiptText: String = ""
+    private var currentPayAgainPhone: String? = null
+    private var currentPayAgainName: String? = null
+    private var currentPayAgainAmount: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,11 +112,45 @@ class PaymentResultActivity : AppCompatActivity() {
         recipientLabel = findViewById(R.id.tv_recipient_label) // NEW
         recipientText = findViewById(R.id.tv_recipient_name) // NEW
         doneButton = findViewById(R.id.btn_done)
+        shareReceiptButton = findViewById(R.id.btn_share_receipt)
+        payAgainButton = findViewById(R.id.btn_pay_again)
+        secondaryActionsLayout = findViewById(R.id.layout_secondary_actions)
 
         resetViewsForAnimation()
 
         doneButton.setOnClickListener {
             navigateToMain()
+        }
+
+        shareReceiptButton.setOnClickListener {
+            if (currentReceiptText.isNotEmpty()) {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, currentReceiptText)
+                }
+                startActivity(Intent.createChooser(sendIntent, getString(R.string.share_receipt_chooser)))
+            }
+        }
+
+        payAgainButton.setOnClickListener {
+            val phone = currentPayAgainPhone ?: return@setOnClickListener
+            val mainIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+                putExtra(AppConstants.EXTRA_PAY_AGAIN_PHONE, phone)
+                putExtra(AppConstants.EXTRA_PAY_AGAIN_NAME, currentPayAgainName)
+                putExtra(AppConstants.EXTRA_PAY_AGAIN_AMOUNT, currentPayAgainAmount)
+            }
+            startActivity(mainIntent)
+            finish()
+        }
+
+        transactionIdText.setOnClickListener {
+            val ref = transactionIdText.text?.toString().orEmpty()
+            if (ref.isNotBlank() && ref != "N/A") {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText(getString(R.string.label_bank_reference), ref))
+                Toast.makeText(this, R.string.toast_ref_copied, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -113,6 +161,7 @@ class PaymentResultActivity : AppCompatActivity() {
         statusExplainerText.alpha = 0f
         amountText.alpha = 0f
         detailsCard.alpha = 0f
+        secondaryActionsLayout.alpha = 0f
         doneButton.alpha = 0f
     }
 
@@ -213,6 +262,27 @@ class PaymentResultActivity : AppCompatActivity() {
         } else {
             upiIdLayout.visibility = View.GONE
         }
+
+        val reference = bankReferenceOf(transactionId)
+        currentReceiptText = TransactionExport.buildReceiptFromData(
+            ReceiptData(
+                status = status,
+                amount = amount,
+                bankName = bankName,
+                reference = reference,
+                timestamp = timestamp,
+                recipientName = recipientName,
+                phoneNumber = phoneNumber ?: if (operationType == "UPI_123") detector.getPhoneNumber() else null,
+                upiId = upiId
+            )
+        )
+
+        val resolvedPhone = phoneNumber?.takeIf { it.isNotBlank() }
+            ?: if (operationType == "UPI_123") detector.getPhoneNumber()?.takeIf { it.isNotBlank() } else null
+        currentPayAgainPhone = resolvedPhone
+        currentPayAgainName = recipientName
+        currentPayAgainAmount = amount.substringBefore('.').filter(Char::isDigit)
+        payAgainButton.visibility = if (resolvedPhone != null) View.VISIBLE else View.GONE
     }
 
     /** SUCCESS look: brand-blue gradient circle, blue heading, green amount. */
@@ -323,8 +393,12 @@ class PaymentResultActivity : AppCompatActivity() {
                 .start()
         }, 1600)
 
-        // Fade in done button
+        // Fade in action buttons and done button
         Handler(Looper.getMainLooper()).postDelayed({
+            secondaryActionsLayout.animate()
+                .alpha(1f)
+                .setDuration(400)
+                .start()
             doneButton.animate()
                 .alpha(1f)
                 .setDuration(500)

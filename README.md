@@ -2,9 +2,12 @@
 
 *An Android app that brings UPI payments to users with no internet, using `*99#` USSD and UPI 123Pay (IVR) rails.*
 
-![Build](https://github.com/Flowpayup/Payments-Without-Internet/actions/workflows/build.yml/badge.svg)
+![Build](https://github.com/meerrahil167-creator/Payments-Without-Internet/actions/workflows/build.yml/badge.svg)
+![Release](https://github.com/meerrahil167-creator/Payments-Without-Internet/actions/workflows/release.yml/badge.svg)
 ![License](https://img.shields.io/badge/license-Apache_2.0-blue.svg)
 ![Status](https://img.shields.io/badge/status-active-brightgreen)
+
+**Download Latest APK:** [GitHub Releases (`v1.1.0`)](https://github.com/meerrahil167-creator/Payments-Without-Internet/releases/latest)
 
 Flowpay tackles a problem millions of people in India hit every day: UPI payments break the moment the internet drops. It puts a clean, smartphone-native UI on top of the offline payment rails — `*99#` USSD and UPI 123Pay — that already ship on every Indian phone but stay buried behind menus almost nobody uses.
 
@@ -138,7 +141,14 @@ If you want to skim the code without running it, the build also works without an
 
 **Signed release build:** copy `keystore.properties.example` to `keystore.properties`, fill in your signing-key details, then run `./gradlew assembleRelease`. The `keystore.properties` file and any `*.jks`/`*.keystore` files are gitignored, so signing material is never committed. Without a keystore, `assembleRelease` stops rather than handing you an unsigned, uninstallable APK — pass `-PallowUnsigned` if that's what you actually want.
 
-**Android app:** we'll be sharing an updated version of Flowpay on [GitHub Releases](https://github.com/Flowpayup/Payments-Without-Internet/releases). In the meantime, you can build from source using the steps above.
+**Android app:** Pre-built installable APKs (with SHA-256 checksums) are published automatically on [GitHub Releases](https://github.com/meerrahil167-creator/Payments-Without-Internet/releases) via `.github/workflows/release.yml`. You can also build from source using the steps above.
+
+### What's new in v1.1.0
+- **Upgraded Pay Contact flow:** Quick amount chips (₹50–₹2,000), automatic `+91`/space cleanup when pasting phone numbers, recent payees strip, clear buttons, and live UPI 123Pay cap guidance.
+- **Offline `*99#` Quick Actions on Home:** One-tap Balance Check (`*99*3#`), UPI PIN (`*99*7#`), My Profile (`*99*4#`), and `*99#` Menu with Jio compatibility notice, plus live rail readiness pills and Quick Pay avatar row.
+- **Richer Transaction History:** Spending summary card (This Month / Total Paid / ok & failed counts), status filter chips, search across bank ref & UPI ID, and CSV export via system share sheet.
+- **Share Receipt & Pay Again:** Available on both the Payment Result screen and Transaction Detail dialog, plus tap-to-copy bank references.
+- **Enhanced Settings:** Custom UPI 123Pay IVR service number, wired SMS detection toggle, wired in-call overlay toggle, USSD session timeout selector (15s–60s), 4 selectable Accent Themes (Blue, Emerald, Violet, Amber), Overlay & Notifications permission rows, and Connectivity Re-test shortcut.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for code style and PR conventions, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the system fits together, [docs/FAQ.md](docs/FAQ.md) for the trust/permissions questions, [docs/TESTING.md](docs/TESTING.md) for how outcomes are verified, [SECURITY.md](SECURITY.md) for vulnerability disclosure, [CHANGELOG.md](CHANGELOG.md) for release history, [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards, and [LEGAL.md](LEGAL.md) for the full terms.
 

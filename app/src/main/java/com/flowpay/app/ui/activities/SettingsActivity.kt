@@ -8,18 +8,22 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -33,6 +37,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,9 +48,10 @@ import com.flowpay.app.BuildConfig
 import com.flowpay.app.FlowpayApplication
 import com.flowpay.app.R
 import com.flowpay.app.SetupActivity
+import com.flowpay.app.TestConfigurationActivity
+import com.flowpay.app.constants.AppConstants
 import com.flowpay.app.data.SettingsRepository
 import com.flowpay.app.repository.TransactionRepository
-import com.flowpay.app.ui.theme.BlueAccentTheme
 import com.flowpay.app.ui.theme.FlowpayAccentGreenBright
 import com.flowpay.app.ui.theme.FlowpayDarkGray
 import com.flowpay.app.ui.theme.FlowpayDisabledGray
@@ -56,9 +62,14 @@ import com.flowpay.app.ui.theme.FlowpayTextGray
 import com.flowpay.app.ui.theme.FlowpayTextLightGray
 import com.flowpay.app.ui.theme.FlowpayTextPale
 import com.flowpay.app.ui.theme.LocalFlowpayAccentTheme
+import com.flowpay.app.ui.theme.accentThemeFor
+import com.flowpay.app.ui.theme.accentThemeOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private val USSD_TIMEOUT_OPTIONS = listOf(15, 30, 45, 60)
+private val SERVICE_NUMBER_REGEX = Regex("^0?[1-9][0-9]{9,11}$")
 
 class SettingsActivity : ComponentActivity() {
 
@@ -74,7 +85,8 @@ class SettingsActivity : ComponentActivity() {
         val settingsRepository = app?.settingsRepository ?: SettingsRepository(applicationContext)
         setTheme(R.style.Theme_Flowpay)
         setContent {
-            CompositionLocalProvider(LocalFlowpayAccentTheme provides BlueAccentTheme) {
+            val savedTheme by settingsRepository.settingsFlow.collectAsState()
+            CompositionLocalProvider(LocalFlowpayAccentTheme provides accentThemeFor(savedTheme.accentTheme)) {
                 FlowpaySettingsTheme {
                     SettingsScreen(
                         onBackPressed = { finish() },
@@ -95,7 +107,6 @@ class SettingsActivity : ComponentActivity() {
     }
 }
 
-// Theme
 @Composable
 fun FlowpaySettingsTheme(content: @Composable () -> Unit) {
     val accentTheme = LocalFlowpayAccentTheme.current
@@ -113,7 +124,6 @@ fun FlowpaySettingsTheme(content: @Composable () -> Unit) {
     }
 }
 
-// Data Classes
 data class Bank(
     val id: String,
     val name: String
@@ -126,10 +136,11 @@ data class SettingsState(
     val overlayEnabled: Boolean = true,
     val debugMode: Boolean = false,
     val setupCompleted: Boolean = true,
+    val upiServiceNumber: String = AppConstants.DEFAULT_UPI_SERVICE_NUMBER,
+    val accentTheme: String = AppConstants.DEFAULT_ACCENT_THEME,
     val permissions: Map<String, Boolean> = emptyMap()
 )
 
-// Bank Data
 val banks = listOf(
     Bank("hdfc", "HDFC Bank"),
     Bank("sbi", "State Bank of India"),
@@ -143,7 +154,6 @@ val banks = listOf(
     Bank("canara", "Canara Bank")
 )
 
-// ViewModel
 class SettingsViewModel : androidx.lifecycle.ViewModel() {
     var state by mutableStateOf(SettingsState())
         private set
@@ -160,16 +170,58 @@ class SettingsViewModel : androidx.lifecycle.ViewModel() {
         state = state.copy(overlayEnabled = !state.overlayEnabled)
     }
 
+    fun updateUssdTimeout(timeout: Int) {
+        state = state.copy(ussdTimeout = timeout)
+    }
+
+    fun updateUpiServiceNumber(number: String) {
+        state = state.copy(upiServiceNumber = number)
+    }
+
+    fun updateAccentTheme(themeId: String) {
+        state = state.copy(accentTheme = themeId)
+    }
+
     fun refreshPermissions(context: Context) {
+        val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
         val perms = mapOf(
             "phone" to (
-                ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CALL_PHONE
+                ) == PackageManager.PERMISSION_GRANTED &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.READ_PHONE_STATE
+                    ) == PackageManager.PERMISSION_GRANTED
                 ),
-            "camera" to (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED),
-            "sms" to (ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED),
-            "contacts" to (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED),
-            "overlay" to (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.canDrawOverlays(context) else true)
+            "camera" to (
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                ),
+            "sms" to (
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECEIVE_SMS
+                ) == PackageManager.PERMISSION_GRANTED
+                ),
+            "contacts" to (
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.READ_CONTACTS
+                ) == PackageManager.PERMISSION_GRANTED
+                ),
+            "overlay" to Settings.canDrawOverlays(context),
+            "notifications" to notificationsGranted
         )
         state = state.copy(permissions = perms)
     }
@@ -183,14 +235,20 @@ class SettingsViewModel : androidx.lifecycle.ViewModel() {
             smsDetectionEnabled = saved.smsDetectionEnabled,
             overlayEnabled = saved.overlayEnabled,
             debugMode = saved.debugMode,
-            setupCompleted = saved.setupCompleted
+            setupCompleted = saved.setupCompleted,
+            upiServiceNumber = saved.upiServiceNumber,
+            accentTheme = saved.accentTheme
         )
     }
 }
 
-// ═══════════════════════════════════════════
-// Main Settings Screen
-// ═══════════════════════════════════════════
+@androidx.annotation.StringRes
+private fun themeLabelRes(id: String): Int = when (id) {
+    "emerald" -> R.string.theme_emerald
+    "violet" -> R.string.theme_violet
+    "amber" -> R.string.theme_amber
+    else -> R.string.theme_blue
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -202,24 +260,20 @@ fun SettingsScreen(
     refreshTrigger: MutableIntState = mutableIntStateOf(0)
 ) {
     val context = LocalContext.current
-    val accent = LocalFlowpayAccentTheme.current
     val state = viewModel.state
 
-    // Load settings from repository on first composition
     LaunchedEffect(Unit) {
         settingsRepository?.let { viewModel.loadFromRepository(it) }
         viewModel.refreshPermissions(context)
     }
 
-    // Refresh permissions when trigger changes
     val trigger by refreshTrigger
     LaunchedEffect(trigger) {
         viewModel.refreshPermissions(context)
     }
 
-    // Get primary SIM name from shared prefs (reactive)
     var primarySimId by remember {
-        val prefs = context.getSharedPreferences("FlowpayPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences(AppConstants.PREFS_NAME, Context.MODE_PRIVATE)
         mutableStateOf(prefs.getString("selected_primary_sim", "") ?: "")
     }
     val primarySim = when (primarySimId) {
@@ -230,9 +284,11 @@ fun SettingsScreen(
         else -> stringResource(R.string.settings_not_set)
     }
 
-    // Dialog states
     var showBankPicker by remember { mutableStateOf(false) }
     var showSimPicker by remember { mutableStateOf(false) }
+    var showServiceNumberDialog by remember { mutableStateOf(false) }
+    var showTimeoutPicker by remember { mutableStateOf(false) }
+    var showThemePicker by remember { mutableStateOf(false) }
     var showClearDataConfirm by remember { mutableStateOf(false) }
 
     Box(
@@ -241,7 +297,6 @@ fun SettingsScreen(
             .background(FlowpaySurfaceDim)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Bar
             TopAppBar(
                 title = {
                     Text(
@@ -260,12 +315,9 @@ fun SettingsScreen(
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = FlowpaySurfaceDim
-                )
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = FlowpaySurfaceDim)
             )
 
-            // Settings Content
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -273,35 +325,111 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 32.dp)
             ) {
-                // ═══ CONFIGURATION ═══
-                item { SectionHeader("CONFIGURATION") }
+                item { SectionHeader(stringResource(R.string.settings_section_configuration)) }
                 item {
                     GroupCard {
                         SettingsRow(
                             icon = Icons.Default.AccountBalance,
-                            title = "Bank",
+                            title = stringResource(R.string.settings_bank),
                             value = state.selectedBank.name,
                             onClick = { showBankPicker = true }
                         )
                         GroupDivider()
                         SettingsRow(
                             icon = Icons.Default.SimCard,
-                            title = "Primary SIM",
+                            title = stringResource(R.string.settings_primary_sim),
                             value = primarySim,
                             onClick = { showSimPicker = true }
                         )
                     }
                 }
 
-                // ═══ PERMISSIONS ═══
                 item { Spacer(modifier = Modifier.height(8.dp)) }
-                item { SectionHeader("PERMISSIONS") }
+                item { SectionHeader(stringResource(R.string.settings_section_payment)) }
+                item {
+                    GroupCard {
+                        SettingsRow(
+                            icon = Icons.Default.Dialpad,
+                            title = stringResource(R.string.settings_upi_service_number),
+                            value = state.upiServiceNumber,
+                            onClick = { showServiceNumberDialog = true }
+                        )
+                        GroupDivider()
+                        SwitchSettingsRow(
+                            icon = Icons.Default.Sms,
+                            title = stringResource(R.string.settings_sms_detection),
+                            subtitle = stringResource(R.string.settings_sms_detection_sub),
+                            checked = state.smsDetectionEnabled,
+                            onCheckedChange = {
+                                viewModel.toggleSmsDetection()
+                                settingsRepository?.saveSettings(
+                                    settingsRepository.settingsFlow.value.copy(
+                                        smsDetectionEnabled = viewModel.state.smsDetectionEnabled
+                                    )
+                                )
+                            }
+                        )
+                        GroupDivider()
+                        SwitchSettingsRow(
+                            icon = Icons.Default.Layers,
+                            title = stringResource(R.string.settings_overlay),
+                            subtitle = stringResource(R.string.settings_overlay_sub),
+                            checked = state.overlayEnabled,
+                            onCheckedChange = {
+                                viewModel.toggleOverlay()
+                                settingsRepository?.saveSettings(
+                                    settingsRepository.settingsFlow.value.copy(
+                                        overlayEnabled = viewModel.state.overlayEnabled
+                                    )
+                                )
+                            }
+                        )
+                        GroupDivider()
+                        SettingsRow(
+                            icon = Icons.Default.Timer,
+                            title = stringResource(R.string.settings_ussd_timeout),
+                            value = stringResource(R.string.settings_ussd_timeout_value, state.ussdTimeout),
+                            onClick = { showTimeoutPicker = true }
+                        )
+                    }
+                }
+
+                item { Spacer(modifier = Modifier.height(8.dp)) }
+                item { SectionHeader(stringResource(R.string.settings_section_appearance)) }
+                item {
+                    GroupCard {
+                        SettingsRow(
+                            icon = Icons.Default.Palette,
+                            title = stringResource(R.string.settings_accent_theme),
+                            value = stringResource(themeLabelRes(state.accentTheme)),
+                            onClick = { showThemePicker = true }
+                        )
+                    }
+                }
+
+                item { Spacer(modifier = Modifier.height(8.dp)) }
+                item { SectionHeader(stringResource(R.string.settings_section_diagnostics)) }
+                item {
+                    GroupCard {
+                        SettingsRow(
+                            icon = Icons.Default.NetworkCheck,
+                            title = stringResource(R.string.settings_rerun_test),
+                            value = stringResource(R.string.settings_rerun_test_value),
+                            onClick = {
+                                context.startActivity(Intent(context, TestConfigurationActivity::class.java))
+                            }
+                        )
+                    }
+                }
+
+                item { Spacer(modifier = Modifier.height(8.dp)) }
+                item { SectionHeader(stringResource(R.string.settings_section_permissions)) }
                 item {
                     GroupCard {
                         PermissionRow(
                             icon = Icons.Default.Phone,
-                            title = "Phone",
-                            subtitle = "Calls & phone state",
+                            title = stringResource(R.string.settings_perm_phone),
+                            subtitle = stringResource(R.string.settings_perm_phone_sub),
                             granted = state.permissions["phone"] ?: false,
                             onRequest = {
                                 onRequestPermissions(
@@ -315,67 +443,83 @@ fun SettingsScreen(
                         GroupDivider()
                         PermissionRow(
                             icon = Icons.Default.CameraAlt,
-                            title = "Camera",
-                            subtitle = "QR code scanning",
+                            title = stringResource(R.string.settings_perm_camera),
+                            subtitle = stringResource(R.string.settings_perm_camera_sub),
                             granted = state.permissions["camera"] ?: false,
-                            onRequest = {
-                                onRequestPermissions(arrayOf(Manifest.permission.CAMERA))
-                            }
+                            onRequest = { onRequestPermissions(arrayOf(Manifest.permission.CAMERA)) }
                         )
                         GroupDivider()
                         PermissionRow(
                             icon = Icons.Default.Sms,
-                            title = "SMS",
-                            subtitle = "Bank payment confirmations",
+                            title = stringResource(R.string.settings_perm_sms),
+                            subtitle = stringResource(R.string.settings_perm_sms_sub),
                             granted = state.permissions["sms"] ?: false,
-                            onRequest = {
-                                onRequestPermissions(arrayOf(Manifest.permission.RECEIVE_SMS))
-                            }
+                            onRequest = { onRequestPermissions(arrayOf(Manifest.permission.RECEIVE_SMS)) }
                         )
                         GroupDivider()
                         PermissionRow(
                             icon = Icons.Default.Contacts,
-                            title = "Contacts",
-                            subtitle = "Pay by contact",
+                            title = stringResource(R.string.settings_perm_contacts),
+                            subtitle = stringResource(R.string.settings_perm_contacts_sub),
                             granted = state.permissions["contacts"] ?: false,
+                            onRequest = { onRequestPermissions(arrayOf(Manifest.permission.READ_CONTACTS)) }
+                        )
+                        GroupDivider()
+                        PermissionRow(
+                            icon = Icons.Default.Layers,
+                            title = stringResource(R.string.settings_perm_overlay),
+                            subtitle = stringResource(R.string.settings_perm_overlay_sub),
+                            granted = state.permissions["overlay"] ?: false,
                             onRequest = {
-                                onRequestPermissions(arrayOf(Manifest.permission.READ_CONTACTS))
+                                val overlayIntent = Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                context.startActivity(overlayIntent)
                             }
                         )
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            GroupDivider()
+                            PermissionRow(
+                                icon = Icons.Default.Notifications,
+                                title = stringResource(R.string.settings_perm_notifications),
+                                subtitle = stringResource(R.string.settings_perm_notifications_sub),
+                                granted = state.permissions["notifications"] ?: false,
+                                onRequest = {
+                                    onRequestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                                }
+                            )
+                        }
                     }
                 }
 
-                // ═══ ACTIONS ═══
                 item { Spacer(modifier = Modifier.height(8.dp)) }
-                item { SectionHeader("ACTIONS") }
+                item { SectionHeader(stringResource(R.string.settings_section_actions)) }
                 item {
                     GroupCard {
                         SettingsRow(
                             icon = Icons.Default.DeleteForever,
-                            title = "Clear App Data",
-                            value = "Reset all settings",
+                            title = stringResource(R.string.settings_clear_data),
+                            value = stringResource(R.string.settings_clear_data_sub),
                             destructive = true,
                             onClick = { showClearDataConfirm = true }
                         )
                     }
                 }
 
-                // ═══ ABOUT ═══
                 item { Spacer(modifier = Modifier.height(8.dp)) }
-                item { SectionHeader("ABOUT") }
+                item { SectionHeader(stringResource(R.string.settings_section_about)) }
                 item {
                     GroupCard {
                         SettingsRow(
                             icon = Icons.Default.Info,
-                            title = "Version",
-                            // Read from the build, never hardcoded: this row
-                            // once said "1.0.0" while the app shipped as 2.1.0.
+                            title = stringResource(R.string.settings_version),
                             value = BuildConfig.VERSION_NAME
                         )
                         GroupDivider()
                         SettingsRow(
                             icon = Icons.Default.PhoneAndroid,
-                            title = "Android",
+                            title = stringResource(R.string.settings_android),
                             value = Build.VERSION.RELEASE
                         )
                     }
@@ -386,7 +530,6 @@ fun SettingsScreen(
         }
     }
 
-    // Bank Picker Dialog
     if (showBankPicker) {
         BankPickerDialog(
             selectedBank = state.selectedBank,
@@ -395,22 +538,20 @@ fun SettingsScreen(
                 settingsRepository?.saveSettings(
                     settingsRepository.settingsFlow.value.copy(bankId = bank.id)
                 )
-                // Also sync to FlowpayPrefs so the main screen picks it up
-                context.getSharedPreferences("FlowpayPrefs", Context.MODE_PRIVATE)
-                    .edit().putString("selected_bank", bank.id).apply()
+                context.getSharedPreferences(AppConstants.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putString(AppConstants.KEY_SELECTED_BANK, bank.id).apply()
                 showBankPicker = false
             },
             onDismiss = { showBankPicker = false }
         )
     }
 
-    // SIM Picker Dialog
     if (showSimPicker) {
         SimPickerDialog(
             selectedSimId = primarySimId,
             onSimSelected = { simId ->
                 primarySimId = simId
-                context.getSharedPreferences("FlowpayPrefs", Context.MODE_PRIVATE)
+                context.getSharedPreferences(AppConstants.PREFS_NAME, Context.MODE_PRIVATE)
                     .edit().putString("selected_primary_sim", simId).apply()
                 showSimPicker = false
             },
@@ -418,7 +559,48 @@ fun SettingsScreen(
         )
     }
 
-    // Clear Data Confirmation Dialog
+    if (showServiceNumberDialog) {
+        ServiceNumberDialog(
+            currentNumber = state.upiServiceNumber,
+            onSave = { number ->
+                viewModel.updateUpiServiceNumber(number)
+                settingsRepository?.saveSettings(
+                    settingsRepository.settingsFlow.value.copy(upiServiceNumber = number)
+                )
+                showServiceNumberDialog = false
+            },
+            onDismiss = { showServiceNumberDialog = false }
+        )
+    }
+
+    if (showTimeoutPicker) {
+        TimeoutPickerDialog(
+            selectedSeconds = state.ussdTimeout,
+            onSelected = { seconds ->
+                viewModel.updateUssdTimeout(seconds)
+                settingsRepository?.saveSettings(
+                    settingsRepository.settingsFlow.value.copy(ussdTimeout = seconds)
+                )
+                showTimeoutPicker = false
+            },
+            onDismiss = { showTimeoutPicker = false }
+        )
+    }
+
+    if (showThemePicker) {
+        AccentThemePickerDialog(
+            selectedThemeId = state.accentTheme,
+            onThemeSelected = { themeId ->
+                viewModel.updateAccentTheme(themeId)
+                settingsRepository?.saveSettings(
+                    settingsRepository.settingsFlow.value.copy(accentTheme = themeId)
+                )
+                showThemePicker = false
+            },
+            onDismiss = { showThemePicker = false }
+        )
+    }
+
     if (showClearDataConfirm) {
         AlertDialog(
             onDismissRequest = { showClearDataConfirm = false },
@@ -434,9 +616,7 @@ fun SettingsScreen(
             },
             text = {
                 Text(
-                    "This permanently deletes your entire transaction history and " +
-                        "resets all settings, then returns you to the setup screen. " +
-                        "This cannot be undone.",
+                    stringResource(R.string.settings_clear_data_body),
                     fontSize = 14.sp,
                     lineHeight = 20.sp
                 )
@@ -444,13 +624,10 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     showClearDataConfirm = false
-                    // Wipe the encrypted transaction DB before anything else, on
-                    // the process scope so the delete survives the CLEAR_TASK
-                    // relaunch below; only then reset prefs and restart into Setup.
                     val app = FlowpayApplication.from(context)
                     val relaunch = {
                         settingsRepository?.clearAllData()
-                        context.getSharedPreferences("FlowpayPrefs", Context.MODE_PRIVATE)
+                        context.getSharedPreferences(AppConstants.PREFS_NAME, Context.MODE_PRIVATE)
                             .edit().clear().apply()
                         context.startActivity(
                             Intent(context, SetupActivity::class.java).apply {
@@ -484,10 +661,6 @@ fun SettingsScreen(
         )
     }
 }
-
-// ═══════════════════════════════════════════
-// Reusable Components
-// ═══════════════════════════════════════════
 
 @Composable
 private fun SectionHeader(title: String) {
@@ -541,7 +714,6 @@ private fun SettingsRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Icon
         Box(
             modifier = Modifier
                 .size(32.dp)
@@ -559,7 +731,6 @@ private fun SettingsRow(
 
         Spacer(modifier = Modifier.width(12.dp))
 
-        // Title
         Text(
             text = title,
             fontSize = 15.sp,
@@ -568,7 +739,6 @@ private fun SettingsRow(
             modifier = Modifier.weight(1f)
         )
 
-        // Value or chevron
         if (onClick != null) {
             Text(
                 text = value,
@@ -598,6 +768,62 @@ private fun SettingsRow(
 }
 
 @Composable
+private fun SwitchSettingsRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val accent = LocalFlowpayAccentTheme.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(accent.primary.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent.primary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White
+            )
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = FlowpayTextLightGray
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = accent.primary
+            )
+        )
+    }
+}
+
+@Composable
 private fun PermissionRow(
     icon: ImageVector,
     title: String,
@@ -613,7 +839,6 @@ private fun PermissionRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Icon
         Box(
             modifier = Modifier
                 .size(32.dp)
@@ -631,7 +856,6 @@ private fun PermissionRow(
 
         Spacer(modifier = Modifier.width(12.dp))
 
-        // Title + subtitle
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -646,14 +870,13 @@ private fun PermissionRow(
             )
         }
 
-        // Status pill
         if (granted) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = FlowpayAccentGreenBright.copy(alpha = 0.12f)
             ) {
                 Text(
-                    text = "Granted",
+                    text = stringResource(R.string.settings_perm_granted),
                     color = FlowpayAccentGreenBright,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
@@ -667,12 +890,232 @@ private fun PermissionRow(
                 modifier = Modifier.clickable(onClick = onRequest)
             ) {
                 Text(
-                    text = "Grant",
+                    text = stringResource(R.string.settings_perm_grant),
                     color = accent.primary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServiceNumberDialog(
+    currentNumber: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accent = LocalFlowpayAccentTheme.current
+    var input by remember { mutableStateOf(currentNumber) }
+    val isValid = SERVICE_NUMBER_REGEX.matches(input.filter(Char::isDigit))
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = FlowpayDarkGray,
+        title = {
+            Text(
+                text = stringResource(R.string.settings_upi_service_number_dialog),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { if (it.length <= 12 && it.all(Char::isDigit)) input = it },
+                    placeholder = {
+                        Text(
+                            text = stringResource(
+                                R.string.settings_upi_service_number_hint,
+                                AppConstants.DEFAULT_UPI_SERVICE_NUMBER
+                            ),
+                            color = FlowpayTextGray,
+                            fontSize = 13.sp
+                        )
+                    },
+                    isError = input.isNotEmpty() && !isValid,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (input.isNotEmpty() && !isValid) {
+                    Text(
+                        text = stringResource(R.string.settings_upi_service_number_error),
+                        color = FlowpayStatusError,
+                        fontSize = 12.sp
+                    )
+                }
+                TextButton(
+                    onClick = { input = AppConstants.DEFAULT_UPI_SERVICE_NUMBER },
+                    contentPadding = PaddingValues(0.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_reset_default),
+                        color = accent.primary,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(input.filter(Char::isDigit)) },
+                enabled = isValid
+            ) {
+                Text(
+                    text = stringResource(R.string.action_save),
+                    color = if (isValid) accent.primary else FlowpayTextGray
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel), color = FlowpayTextLightGray)
+            }
+        }
+    )
+}
+
+@Composable
+private fun TimeoutPickerDialog(
+    selectedSeconds: Int,
+    onSelected: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accent = LocalFlowpayAccentTheme.current
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(20.dp), color = FlowpayDarkGray) {
+            Column(modifier = Modifier.padding(vertical = 20.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_ussd_timeout_dialog),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+                USSD_TIMEOUT_OPTIONS.forEachIndexed { index, seconds ->
+                    val selected = seconds == selectedSeconds
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelected(seconds) }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_ussd_timeout_value, seconds),
+                            fontSize = 15.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) accent.primary else Color.White,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = stringResource(R.string.settings_cd_selected),
+                                tint = accent.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    if (index < USSD_TIMEOUT_OPTIONS.lastIndex) {
+                        HorizontalDivider(
+                            color = FlowpayMediumGray,
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .padding(horizontal = 12.dp)
+                ) {
+                    Text(stringResource(R.string.action_cancel), color = FlowpayTextLightGray)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccentThemePickerDialog(
+    selectedThemeId: String,
+    onThemeSelected: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(20.dp), color = FlowpayDarkGray) {
+            Column(modifier = Modifier.padding(vertical = 20.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_accent_theme_dialog),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+                accentThemeOptions.forEachIndexed { index, option ->
+                    val selected = option.id == selectedThemeId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onThemeSelected(option.id) }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(option.primary)
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(2.dp, Color.White, CircleShape)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Text(
+                            text = stringResource(themeLabelRes(option.id)),
+                            fontSize = 15.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) option.primary else Color.White,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = stringResource(R.string.settings_cd_selected),
+                                tint = option.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    if (index < accentThemeOptions.lastIndex) {
+                        HorizontalDivider(
+                            color = FlowpayMediumGray,
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .padding(horizontal = 12.dp)
+                ) {
+                    Text(stringResource(R.string.action_cancel), color = FlowpayTextLightGray)
+                }
             }
         }
     }
@@ -691,20 +1134,16 @@ private fun BankPickerDialog(
             shape = RoundedCornerShape(20.dp),
             color = FlowpayDarkGray
         ) {
-            Column(
-                modifier = Modifier.padding(vertical = 20.dp)
-            ) {
+            Column(modifier = Modifier.padding(vertical = 20.dp)) {
                 Text(
-                    text = "Select Bank",
+                    text = stringResource(R.string.settings_select_bank),
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                 )
 
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 400.dp)
-                ) {
+                LazyColumn(modifier = Modifier.heightIn(max = 400.dp)) {
                     items(banks) { bank ->
                         val isSelected = bank.id == selectedBank.id
                         Row(
@@ -724,7 +1163,7 @@ private fun BankPickerDialog(
                             if (isSelected) {
                                 Icon(
                                     imageVector = Icons.Default.Check,
-                                    contentDescription = "Selected",
+                                    contentDescription = stringResource(R.string.settings_cd_selected),
                                     tint = accent.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -776,7 +1215,7 @@ private fun SimPickerDialog(
         ) {
             Column(modifier = Modifier.padding(vertical = 20.dp)) {
                 Text(
-                    text = "Select Primary SIM",
+                    text = stringResource(R.string.settings_select_sim),
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,
@@ -802,7 +1241,7 @@ private fun SimPickerDialog(
                         if (isSelected) {
                             Icon(
                                 imageVector = Icons.Default.Check,
-                                contentDescription = "Selected",
+                                contentDescription = stringResource(R.string.settings_cd_selected),
                                 tint = accent.primary,
                                 modifier = Modifier.size(20.dp)
                             )
