@@ -79,6 +79,7 @@ data class PayContactConfig(
     val recentPayees: List<Pair<String, String>> = emptyList()
 )
 
+@Suppress("LongMethod")
 @Composable
 fun PayContactDialog(
     config: PayContactConfig,
@@ -106,7 +107,14 @@ fun PayContactDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = FlowpayDarkGray,
-        title = { DialogTitle() },
+        title = {
+            Text(
+                stringResource(R.string.home_pay_contact),
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
         text = {
             PayContactDialogFields(
                 phone = phone,
@@ -124,7 +132,17 @@ fun PayContactDialog(
                     contactName = name.takeIf { it != num }
                 },
                 onPickContact = {
-                    handlePickContact(context, permissionManager, { showPicker = true }, { showPermDialog = true })
+                    if (permissionManager == null) {
+                        Toast.makeText(
+                            context.applicationContext,
+                            R.string.home_contacts_unavailable,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else if (permissionManager.hasContactPermission()) {
+                        showPicker = true
+                    } else {
+                        showPermDialog = true
+                    }
                 }
             )
         },
@@ -157,33 +175,6 @@ fun PayContactDialog(
             showPermDialog = false
             permLauncher.launch(Manifest.permission.READ_CONTACTS)
         }
-    )
-}
-
-private fun handlePickContact(
-    context: android.content.Context,
-    permissionManager: PermissionManager?,
-    onShowPicker: () -> Unit,
-    onRequestPerm: () -> Unit
-) {
-    when {
-        permissionManager == null -> Toast.makeText(
-            context.applicationContext,
-            R.string.home_contacts_unavailable,
-            Toast.LENGTH_SHORT
-        ).show()
-        permissionManager.hasContactPermission() -> onShowPicker()
-        else -> onRequestPerm()
-    }
-}
-
-@Composable
-private fun DialogTitle() {
-    Text(
-        text = stringResource(R.string.home_pay_contact),
-        color = Color.White,
-        fontSize = 18.sp,
-        fontWeight = FontWeight.SemiBold
     )
 }
 
