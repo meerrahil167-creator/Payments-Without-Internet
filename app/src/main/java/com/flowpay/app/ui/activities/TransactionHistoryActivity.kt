@@ -24,17 +24,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -48,11 +44,13 @@ import com.flowpay.app.MainActivity
 import com.flowpay.app.R
 import com.flowpay.app.constants.AppConstants
 import com.flowpay.app.data.Transaction
+import com.flowpay.app.ui.components.HistoryHeaderBar
+import com.flowpay.app.ui.components.HistoryMessageSpec
+import com.flowpay.app.ui.components.HistoryStateMessage
+import com.flowpay.app.ui.components.HistorySummaryCard
 import com.flowpay.app.ui.components.TransactionDetailDialog
 import com.flowpay.app.ui.theme.FlowpayDarkGray
-import com.flowpay.app.ui.theme.FlowpayMediumGray
 import com.flowpay.app.ui.theme.FlowpayStatusError
-import com.flowpay.app.ui.theme.FlowpayStatusSuccess
 import com.flowpay.app.ui.theme.FlowpayTextLightGray
 import com.flowpay.app.ui.theme.FlowpayTextPale
 import com.flowpay.app.ui.theme.FlowpayTheme
@@ -61,7 +59,6 @@ import com.flowpay.app.ui.theme.accentThemeFor
 import com.flowpay.app.ui.theme.statusColor
 import com.flowpay.app.utils.CurrencyFormat
 import com.flowpay.app.utils.TransactionExport
-import com.flowpay.app.utils.TransactionSummary
 import com.flowpay.app.viewmodel.TransactionViewModel
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -347,32 +344,32 @@ fun TransactionHistoryScreen(
                     }
                     error != null -> {
                         HistoryStateMessage(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            iconTint = FlowpayStatusError,
-                            title = stringResource(R.string.history_error_title),
-                            actionLabel = stringResource(R.string.history_retry),
-                            onAction = { transactionViewModel.refresh() }
+                            spec = HistoryMessageSpec(
+                                iconTint = FlowpayStatusError,
+                                title = stringResource(R.string.history_error_title),
+                                actionLabel = stringResource(R.string.history_retry),
+                                onAction = { transactionViewModel.refresh() }
+                            ),
+                            modifier = Modifier.fillMaxWidth().weight(1f)
                         )
                     }
                     filteredTransactions.isEmpty() -> {
                         val isFiltered = searchQuery.isNotEmpty() || activeFilter != HistoryStatusFilter.ALL
                         HistoryStateMessage(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            iconTint = FlowpayTextLightGray,
-                            title = stringResource(
-                                if (isFiltered) R.string.history_empty_search else R.string.history_empty_default
+                            spec = HistoryMessageSpec(
+                                iconTint = FlowpayTextLightGray,
+                                title = stringResource(
+                                    if (isFiltered) R.string.history_empty_search else R.string.history_empty_default
+                                ),
+                                subtitle = stringResource(
+                                    if (isFiltered) {
+                                        R.string.history_empty_search_sub
+                                    } else {
+                                        R.string.history_empty_default_sub
+                                    }
+                                )
                             ),
-                            subtitle = stringResource(
-                                if (isFiltered) {
-                                    R.string.history_empty_search_sub
-                                } else {
-                                    R.string.history_empty_default_sub
-                                }
-                            )
+                            modifier = Modifier.fillMaxWidth().weight(1f)
                         )
                     }
                     else -> {
@@ -435,210 +432,6 @@ fun TransactionHistoryScreen(
                 context.startActivity(intent)
             }
         )
-    }
-}
-
-@Composable
-private fun HistoryHeaderBar(
-    showSearchBar: Boolean,
-    onBackClick: () -> Unit,
-    onToggleSearch: () -> Unit,
-    onExportCsv: () -> Unit
-) {
-    val accent = LocalFlowpayAccentTheme.current
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(accent.headerGradientStart, accent.headerGradientEnd)
-                )
-            )
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            HeaderCircleButton(
-                onClick = onBackClick,
-                contentDescription = stringResource(R.string.history_back),
-                icon = Icons.Default.ArrowBack
-            )
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Text(
-                text = stringResource(R.string.history_title),
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                letterSpacing = 0.3.sp,
-                modifier = Modifier.weight(1f)
-            )
-
-            HeaderCircleButton(
-                onClick = onExportCsv,
-                contentDescription = stringResource(R.string.action_export_csv),
-                icon = Icons.Default.FileDownload
-            )
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            HeaderCircleButton(
-                onClick = onToggleSearch,
-                contentDescription = stringResource(R.string.history_search),
-                icon = Icons.Default.Search,
-                active = showSearchBar
-            )
-        }
-    }
-}
-
-@Composable
-private fun HeaderCircleButton(
-    onClick: () -> Unit,
-    contentDescription: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    active: Boolean = false
-) {
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .clip(CircleShape)
-            .background(if (active) Color.White.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.22f))
-            .clickable(
-                indication = null,
-                interactionSource = remember { MutableInteractionSource() },
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = Color.White,
-            modifier = Modifier.size(20.dp)
-        )
-    }
-}
-
-@Composable
-private fun HistorySummaryCard(summary: TransactionSummary) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = FlowpayDarkGray
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.history_summary_this_month),
-                    fontSize = 11.sp,
-                    color = FlowpayTextLightGray
-                )
-                Text(
-                    text = stringResource(R.string.amount_rupees, CurrencyFormat.inr(summary.thisMonthPaid)),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = stringResource(R.string.history_summary_total_paid),
-                    fontSize = 11.sp,
-                    color = FlowpayTextLightGray
-                )
-                Text(
-                    text = stringResource(R.string.amount_rupees, CurrencyFormat.inr(summary.totalPaid)),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = FlowpayTextPale
-                )
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = stringResource(R.string.history_summary_success_count, summary.successCount),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = FlowpayStatusSuccess
-                )
-                if (summary.failedCount > 0) {
-                    Text(
-                        text = stringResource(R.string.history_summary_failed_count, summary.failedCount),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = FlowpayStatusError
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HistoryStateMessage(
-    modifier: Modifier = Modifier,
-    iconTint: Color,
-    title: String,
-    subtitle: String? = null,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null
-) {
-    val accent = LocalFlowpayAccentTheme.current
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(FlowpayMediumGray),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.History,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = title,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White
-            )
-            subtitle?.let {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(text = it, fontSize = 13.sp, color = FlowpayTextLightGray)
-            }
-            if (actionLabel != null && onAction != null) {
-                Spacer(modifier = Modifier.height(4.dp))
-                TextButton(onClick = onAction) {
-                    Text(
-                        text = actionLabel,
-                        color = accent.primary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-        }
     }
 }
 

@@ -16,14 +16,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -37,7 +35,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,6 +49,10 @@ import com.flowpay.app.TestConfigurationActivity
 import com.flowpay.app.constants.AppConstants
 import com.flowpay.app.data.SettingsRepository
 import com.flowpay.app.repository.TransactionRepository
+import com.flowpay.app.ui.dialogs.AccentThemePickerDialog
+import com.flowpay.app.ui.dialogs.ServiceNumberDialog
+import com.flowpay.app.ui.dialogs.TimeoutPickerDialog
+import com.flowpay.app.ui.dialogs.accentThemeLabelRes
 import com.flowpay.app.ui.theme.FlowpayAccentGreenBright
 import com.flowpay.app.ui.theme.FlowpayDarkGray
 import com.flowpay.app.ui.theme.FlowpayDisabledGray
@@ -63,13 +64,9 @@ import com.flowpay.app.ui.theme.FlowpayTextLightGray
 import com.flowpay.app.ui.theme.FlowpayTextPale
 import com.flowpay.app.ui.theme.LocalFlowpayAccentTheme
 import com.flowpay.app.ui.theme.accentThemeFor
-import com.flowpay.app.ui.theme.accentThemeOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private val USSD_TIMEOUT_OPTIONS = listOf(15, 30, 45, 60)
-private val SERVICE_NUMBER_REGEX = Regex("^0?[1-9][0-9]{9,11}$")
 
 class SettingsActivity : ComponentActivity() {
 
@@ -242,14 +239,6 @@ class SettingsViewModel : androidx.lifecycle.ViewModel() {
     }
 }
 
-@androidx.annotation.StringRes
-private fun themeLabelRes(id: String): Int = when (id) {
-    "emerald" -> R.string.theme_emerald
-    "violet" -> R.string.theme_violet
-    "amber" -> R.string.theme_amber
-    else -> R.string.theme_blue
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -401,7 +390,7 @@ fun SettingsScreen(
                         SettingsRow(
                             icon = Icons.Default.Palette,
                             title = stringResource(R.string.settings_accent_theme),
-                            value = stringResource(themeLabelRes(state.accentTheme)),
+                            value = stringResource(accentThemeLabelRes(state.accentTheme)),
                             onClick = { showThemePicker = true }
                         )
                     }
@@ -896,226 +885,6 @@ private fun PermissionRow(
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ServiceNumberDialog(
-    currentNumber: String,
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val accent = LocalFlowpayAccentTheme.current
-    var input by remember { mutableStateOf(currentNumber) }
-    val isValid = SERVICE_NUMBER_REGEX.matches(input.filter(Char::isDigit))
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = FlowpayDarkGray,
-        title = {
-            Text(
-                text = stringResource(R.string.settings_upi_service_number_dialog),
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { if (it.length <= 12 && it.all(Char::isDigit)) input = it },
-                    placeholder = {
-                        Text(
-                            text = stringResource(
-                                R.string.settings_upi_service_number_hint,
-                                AppConstants.DEFAULT_UPI_SERVICE_NUMBER
-                            ),
-                            color = FlowpayTextGray,
-                            fontSize = 13.sp
-                        )
-                    },
-                    isError = input.isNotEmpty() && !isValid,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (input.isNotEmpty() && !isValid) {
-                    Text(
-                        text = stringResource(R.string.settings_upi_service_number_error),
-                        color = FlowpayStatusError,
-                        fontSize = 12.sp
-                    )
-                }
-                TextButton(
-                    onClick = { input = AppConstants.DEFAULT_UPI_SERVICE_NUMBER },
-                    contentPadding = PaddingValues(0.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.action_reset_default),
-                        color = accent.primary,
-                        fontSize = 13.sp
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onSave(input.filter(Char::isDigit)) },
-                enabled = isValid
-            ) {
-                Text(
-                    text = stringResource(R.string.action_save),
-                    color = if (isValid) accent.primary else FlowpayTextGray
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel), color = FlowpayTextLightGray)
-            }
-        }
-    )
-}
-
-@Composable
-private fun TimeoutPickerDialog(
-    selectedSeconds: Int,
-    onSelected: (Int) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val accent = LocalFlowpayAccentTheme.current
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(20.dp), color = FlowpayDarkGray) {
-            Column(modifier = Modifier.padding(vertical = 20.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_ussd_timeout_dialog),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                )
-                USSD_TIMEOUT_OPTIONS.forEachIndexed { index, seconds ->
-                    val selected = seconds == selectedSeconds
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelected(seconds) }
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_ussd_timeout_value, seconds),
-                            fontSize = 15.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) accent.primary else Color.White,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = stringResource(R.string.settings_cd_selected),
-                                tint = accent.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    if (index < USSD_TIMEOUT_OPTIONS.lastIndex) {
-                        HorizontalDivider(
-                            color = FlowpayMediumGray,
-                            thickness = 0.5.dp,
-                            modifier = Modifier.padding(horizontal = 20.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .align(Alignment.End)
-                        .padding(horizontal = 12.dp)
-                ) {
-                    Text(stringResource(R.string.action_cancel), color = FlowpayTextLightGray)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AccentThemePickerDialog(
-    selectedThemeId: String,
-    onThemeSelected: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(20.dp), color = FlowpayDarkGray) {
-            Column(modifier = Modifier.padding(vertical = 20.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_accent_theme_dialog),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                )
-                accentThemeOptions.forEachIndexed { index, option ->
-                    val selected = option.id == selectedThemeId
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onThemeSelected(option.id) }
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(option.primary)
-                                .then(
-                                    if (selected) {
-                                        Modifier.border(2.dp, Color.White, CircleShape)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                        )
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Text(
-                            text = stringResource(themeLabelRes(option.id)),
-                            fontSize = 15.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) option.primary else Color.White,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = stringResource(R.string.settings_cd_selected),
-                                tint = option.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    if (index < accentThemeOptions.lastIndex) {
-                        HorizontalDivider(
-                            color = FlowpayMediumGray,
-                            thickness = 0.5.dp,
-                            modifier = Modifier.padding(horizontal = 20.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .align(Alignment.End)
-                        .padding(horizontal = 12.dp)
-                ) {
-                    Text(stringResource(R.string.action_cancel), color = FlowpayTextLightGray)
-                }
             }
         }
     }

@@ -5,8 +5,11 @@ package com.flowpay.app.viewmodel
 
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * One-shot events that flow from [com.flowpay.app.MainActivity] (which owns the
@@ -23,7 +26,16 @@ sealed interface MainUiEvent {
 
     /** A payment needs overlay permission; show the explanation dialog. */
     data object OverlayPermissionNeeded : MainUiEvent
+
+    /** Dial a *99# quick-action USSD shortcode via MainActivityHelper. */
+    data class DialUssdCode(val code: String) : MainUiEvent
 }
+
+data class PayAgainRequest(
+    val phone: String,
+    val name: String? = null,
+    val amount: String = ""
+)
 
 class MainViewModel : ViewModel() {
 
@@ -32,11 +44,26 @@ class MainViewModel : ViewModel() {
     private val _events = MutableSharedFlow<MainUiEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<MainUiEvent> = _events.asSharedFlow()
 
+    private val _pendingPayAgain = MutableStateFlow<PayAgainRequest?>(null)
+    val pendingPayAgain: StateFlow<PayAgainRequest?> = _pendingPayAgain.asStateFlow()
+
     fun onQrScannerClosed() {
         _events.tryEmit(MainUiEvent.QrScannerClosed)
     }
 
     fun onOverlayPermissionNeeded() {
         _events.tryEmit(MainUiEvent.OverlayPermissionNeeded)
+    }
+
+    fun requestUssdDial(code: String) {
+        _events.tryEmit(MainUiEvent.DialUssdCode(code))
+    }
+
+    fun setPayAgainRequest(request: PayAgainRequest?) {
+        _pendingPayAgain.value = request
+    }
+
+    fun consumePayAgainRequest() {
+        _pendingPayAgain.value = null
     }
 }

@@ -37,10 +37,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flowpay.app.FlowpayApplication
 import com.flowpay.app.constants.PermissionConstants
 import com.flowpay.app.helpers.SetupHelper
-import androidx.compose.runtime.collectAsState
-import com.flowpay.app.FlowpayApplication
 import com.flowpay.app.helpers.TestConfigurationHelper
 import com.flowpay.app.managers.CallType
 import com.flowpay.app.ui.dialogs.Upi123ProgressDialog

@@ -11,15 +11,27 @@ import java.util.Calendar
 
 class TransactionExportTest {
 
+    private companion object {
+        const val TEST_YEAR = 2026
+        const val DAY_DEC = 20
+        const val DAY_NOV = 5
+        const val HOUR_MORNING = 10
+        const val EXPECTED_TOTAL = 2050.0
+        const val EXPECTED_MONTH = 1750.0
+        const val EXPECTED_SUCCESS = 3
+        const val EXPECTED_FAILED = 2
+        const val EXPECTED_PENDING = 1
+        const val EXPECTED_UNVERIFIED = 1
+        const val DELTA = 0.001
+        const val SAMPLE_TIMESTAMP = 1_700_000_000_000L
+    }
+
     private fun tx(
         id: String,
         amount: String,
         status: String,
         timestamp: Long,
-        recipient: String? = "Alice",
-        phone: String? = "9876543210",
-        upiId: String? = "alice@upi",
-        bankRef: String? = "123456789012"
+        recipient: String? = "Alice"
     ) = Transaction(
         transactionId = id,
         amount = amount,
@@ -27,19 +39,19 @@ class TransactionExportTest {
         bankName = "HDFC Bank",
         smsExcerpt = "",
         timestamp = timestamp,
-        upiId = upiId,
+        upiId = "alice@upi",
         recipientName = recipient,
-        phoneNumber = phone,
-        bankRef = bankRef
+        phoneNumber = "9876543210",
+        bankRef = "123456789012"
     )
 
     @Test
     fun computeSummary_aggregatesTotalsAndMonthlySpend() {
         val now = Calendar.getInstance().apply {
-            set(2026, Calendar.DECEMBER, 20, 10, 0, 0)
+            set(TEST_YEAR, Calendar.DECEMBER, DAY_DEC, HOUR_MORNING, 0, 0)
         }.timeInMillis
         val lastMonth = Calendar.getInstance().apply {
-            set(2026, Calendar.NOVEMBER, 5, 10, 0, 0)
+            set(TEST_YEAR, Calendar.NOVEMBER, DAY_NOV, HOUR_MORNING, 0, 0)
         }.timeInMillis
 
         val summary = TransactionExport.computeSummary(
@@ -55,12 +67,12 @@ class TransactionExportTest {
             nowMillis = now
         )
 
-        assertEquals(2050.0, summary.totalPaid, 0.001)
-        assertEquals(1750.0, summary.thisMonthPaid, 0.001)
-        assertEquals(3, summary.successCount)
-        assertEquals(2, summary.failedCount)
-        assertEquals(1, summary.pendingCount)
-        assertEquals(1, summary.unverifiedCount)
+        assertEquals(EXPECTED_TOTAL, summary.totalPaid, DELTA)
+        assertEquals(EXPECTED_MONTH, summary.thisMonthPaid, DELTA)
+        assertEquals(EXPECTED_SUCCESS, summary.successCount)
+        assertEquals(EXPECTED_FAILED, summary.failedCount)
+        assertEquals(EXPECTED_PENDING, summary.pendingCount)
+        assertEquals(EXPECTED_UNVERIFIED, summary.unverifiedCount)
     }
 
     @Test
@@ -75,7 +87,7 @@ class TransactionExportTest {
     @Test
     fun buildCsv_containsHeaderAndRowData() {
         val csv = TransactionExport.buildCsv(
-            listOf(tx("t1", "250", "SUCCESS", 1700000000000L, recipient = "Store, Main"))
+            listOf(tx("t1", "250", "SUCCESS", SAMPLE_TIMESTAMP, recipient = "Store, Main"))
         )
         val lines = csv.trim().lines()
         assertEquals(2, lines.size)
@@ -92,7 +104,7 @@ class TransactionExportTest {
                 amount = "1500",
                 bankName = "SBI",
                 reference = "998877665544",
-                timestamp = 1700000000000L,
+                timestamp = SAMPLE_TIMESTAMP,
                 recipientName = "Chai Shop",
                 phoneNumber = "9876543210",
                 upiId = "chai@sbi"
